@@ -14,6 +14,8 @@
 #include <string.h>
 #include "./SYSTEM/delay/delay.h"
 #include "./BSP/CAN/flash.h"
+#include "./BSP/CAN/uds_flash.h"
+
 /**
  * @brief  获取系统毫秒时基
  * @note   HAL 库模板直接使用 HAL_GetTick()，返回上电以来的毫秒数。
@@ -678,6 +680,9 @@ void uds_request(uint8_t *req, uint16_t len)
         case SID_ROUTINE:
         svc_routine(req, len);
         break;
+        case SID_DL_REQUEST:
+        uds_flash_download(req, len);
+        break;
         // 如果诊断仪发了个 0x99，在当前的 switch 列表里找不到对应的 case。
         // 说明这个服务还没实现或者不支持（比如还没写 0x27、0x31）。
         // 直接回复“服务不支持”的否定响应（7F SID 11）。
@@ -745,6 +750,8 @@ void uds_init(void)
     s_unlocked = 0;
     // 记录当前时间，作为 S3 计时器的起点
     s_last_req = DIAG_TICK();
+    //下载状态全部归零，等下一次 0x34 重新登记
+    uds_flash_reset();
     //上电没发过种子
     s_seed_valid = 0;
     //错误次数清零

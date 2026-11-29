@@ -570,6 +570,11 @@
               <FileType>1</FileType>
               <FilePath>..\..\Drivers\BSP\CAN\bootloader.c</FilePath>
             </File>
+            <File>
+              <FileName>uds_flash.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\Drivers\BSP\CAN\uds_flash.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -1216,6 +1221,11 @@
               <FileType>1</FileType>
               <FilePath>..\..\Drivers\BSP\CAN\bootloader.c</FilePath>
             </File>
+            <File>
+              <FileName>uds_flash.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\Drivers\BSP\CAN\uds_flash.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -1861,6 +1871,11 @@
               <FileName>bootloader.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\Drivers\BSP\CAN\bootloader.c</FilePath>
+            </File>
+            <File>
+              <FileName>uds_flash.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\Drivers\BSP\CAN\uds_flash.c</FilePath>
             </File>
           </Files>
         </Group>

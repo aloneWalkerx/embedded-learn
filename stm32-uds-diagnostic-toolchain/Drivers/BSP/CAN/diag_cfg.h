@@ -51,7 +51,7 @@
 #define APP_SECTOR_LAST         11
 #define FLASH_SECTOR_NUM        12
 //APP 区最大 1MB，用于地址越界检查
-#define APP_SIZE_MAX            0x100000u
+#define APP_SIZE_MAX            0xF0000u
 
 /* --------------------------- 应用信息 ------------------------------- */
 #define APP_VERSION             "V1.0.0"
