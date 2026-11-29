@@ -73,8 +73,6 @@ int main(void)
     printf("\r\n=== UDS ECU ready ===\r\n");
     printf("RX=0x%03X  TX=0x%03X  VIN=%s\r\n", ISO_RX_ID, ISO_TX_ID, VIN_STR);
 
-
-
     while (1) {
 
         uds_poll();                                 /* 分发请求 + S3 超时 */

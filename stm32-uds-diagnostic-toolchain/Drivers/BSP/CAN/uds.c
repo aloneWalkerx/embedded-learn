@@ -13,6 +13,7 @@
 #include "./BSP/CAN/diag_cfg.h"
 #include <string.h>
 #include "./SYSTEM/delay/delay.h"
+#include "./BSP/CAN/flash.h"
 /**
  * @brief  获取系统毫秒时基
  * @note   HAL 库模板直接使用 HAL_GetTick()，返回上电以来的毫秒数。
@@ -557,36 +558,47 @@ static void svc_security(uint8_t *req, uint16_t len)
  */
 static void svc_routine(uint8_t *req, uint16_t len)
 {
-    // sub 存子功能：01 启动 / 02 停止 / 03 查结果
-    uint8_t sub;
+    uint8_t sub, ret = 0, r[5];
+    uint16_t rid;
 
-    // 31 + 子功能 + 2 字节例程 ID = 最少 4 字节，少了取不到例程 ID
+    /* 0x31 请求最少 4 字节：31 + 子功能 + 例程号(2 字节) */
     if (len < 4) {uds_nrc(SID_ROUTINE, NRC_LENGTH); return; }
+    sub = req[1];                                   /* 子功能：01 = 启动 */
+    /* 例程号两字节按大端拼：FF 00 → 0xFF00，FF 01 → 0xFF01 */
+    rid = (uint16_t) (((uint16_t)req[2] << 8) | req[3]);
 
-    // 剥掉最高位抑制位，只留子功能
-    sub = (uint8_t) (req[1] & SESS_SUB_MASK);
+    /* 只支持"启动"；停止、查结果都没实现 → 0x12（子功能不支持） */
+    if (sub != ROUTINE_START) {uds_nrc(SID_ROUTINE, NRC_SUB_NOT_SUP); return; }
+    /* 默认会话不许擦写 → 0x22（必须先 10 02 进编程会话） */
+    if (s_session == SESS_DEFAULT) {uds_nrc(SID_ROUTINE, NRC_COND); return; }
+    /* 没过 27 安全访问 → 0x33（没授权就不许动 Flash） */
+    if (!s_unlocked) {uds_nrc(SID_ROUTINE, NRC_SEC_DENIED); return; }
 
-    //桩只认"启动例程"；31 02（停止）/ 31 03（查结果）现在就回 0x12（子功能不支持）
-    if (sub != ROUTINE_START) {
-        uds_nrc(SID_ROUTINE, NRC_SUB_NOT_SUP);
+    switch (rid)
+    {
+        case ROUTINE_ERASE_APP:                     /* 擦除 APP 区 */
+        /* 关键顺序：先回 0x78 再擦。擦除阻塞 8~15 秒，远超 5 秒的 P2，
+           不先"预约"，诊断仪 50ms 就判超时 —— 0x78 是"还在干、别急" */
+        uds_pending(SID_ROUTINE);                   /* ← 必须在擦除之前 */
+        ret = flash_erase_app();
+        s_last_req = DIAG_TICK();                   /* 擦除阻塞超过 S3，返回后重新计时 */
+        break;
+        case ROUTINE_CHECK_APP:                     /* 校验 */
+        /* 软件 CRC 一般几百毫秒内算完，这里没发 0x78；实测超 P2 也要补上 */
+        ret = flash_check_app();
+        break;
+        default:
+        uds_nrc(SID_ROUTINE, NRC_RANGE);            /* 不认识的例程号 → 0x31 */
         return;
     }
 
-    // 第一道门：默认会话不许做例程，回 0x22（条件不满足）顺序在解锁判断之前，因为如果客户连会话都没切，跟他谈解锁毫无意义
-    if (s_session == SESS_DEFAULT) {
-        uds_nrc(SID_ROUTINE, NRC_COND);
-        return;
-    }
-
-    // 第二道门：切了扩展/编程会话，但没通过 0x27 解锁，回 0x33（安全拒绝）
-    if (!s_unlocked) {
-        uds_nrc(SID_ROUTINE, NRC_SEC_DENIED);
-        return;
-    }
-
-    // 桩：还没有 Flash 驱动，统一回"一般失败"
-    // 两道门都过了才走到这里：真实现会在这里擦 Flash、校验，再回 71 01
-    uds_nrc(SID_ROUTINE, NRC_GENERAL_FAIL);
+    /* 正响应 71 01 FF 00 xx：SID+0x40、回显子功能、回显例程号、结果 */
+    r[0] = (uint8_t) (SID_ROUTINE +UDS_POS_RESP_OFFSET); /* 0x31+0x40=0x71 */
+    r[1] = sub;                                     /* 回显子功能 0x01 */
+    r[2] = req[2];                                  /* 回显例程号高字节 0xFF */
+    r[3] = req[3];                                  /* 回显例程号低字节 0x00 / 0x01 */
+    r[4] = ret;                                     /* 例程结果：0 = 成功，1 = 失败 */
+    isotp_send(r, 5);                               /* 5 字节，正好一帧单帧 */
 }
 
 /**
