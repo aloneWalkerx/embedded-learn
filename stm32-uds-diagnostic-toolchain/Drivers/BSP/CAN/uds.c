@@ -688,6 +688,10 @@ void uds_request(uint8_t *req, uint16_t len)
         case SID_TRANSFER:
         uds_flash_transfer(req, len);
         break;
+        //处理 0x37 退出传输服务（刷写结束）
+        case SID_TRANSFER_EXIT:
+        uds_flash_exit(req, len);
+        break;
         // 如果诊断仪发了个 0x99，在当前的 switch 列表里找不到对应的 case。
         // 说明这个服务还没实现或者不支持（比如还没写 0x27、0x31）。
         // 直接回复“服务不支持”的否定响应（7F SID 11）。

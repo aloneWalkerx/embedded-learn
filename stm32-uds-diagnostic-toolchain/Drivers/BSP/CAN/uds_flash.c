@@ -197,3 +197,54 @@ void uds_flash_transfer(uint8_t *req, uint16_t len)
     r[1] = req[1];
     isotp_send(r, 2);
 }
+
+/**
+ * @brief  处理 0x37 退出传输服务（刷写收尾）
+ * @param  req: 请求缓冲区
+ * @param  len: 请求长度
+ * @note   诊断仪说：“我传完了，收尾吧”。
+ *         此时 ECU 需要检查：你之前说总共要传 1000 字节，现在真的传满 1000 字节了吗？
+ *         如果传满了，就把最后 4 个字节（CRC 校验码）摘出来保存好，然后回复“收工”。
+ */
+void uds_flash_exit(uint8_t *req, uint16_t len)
+{
+    // 正响应长度只有 1 字节：77 (0x37 + 0x40)
+    uint8_t r[1];
+
+    // 这个服务不带参数；(void) 一下，免得编译器告警"参数没用"
+    (void)len;
+
+    // 没见过 0x34 就发 0x37 → 序列错 0x24（没开始下载，怎么退出？）
+    if (!s_active) {uds_nrc(SID_TRANSFER_EXIT, NRC_SEQUENCE); return; }
+
+    // 声明长度和已写长度不一致，说明还没传完，不能收尾 → 0x24
+    // s_size 是 0x34 时声明要传的总大小，s_offset 是实际已经传了并写入的大小
+    if (s_offset != s_size) {
+        //还没传完，不能收尾
+        uds_nrc(SID_TRANSFER_EXIT, NRC_SEQUENCE); return;
+    }
+
+    // 从 Flash 尾部取回 4 字节 CRC
+    // 固件总大小包含了末尾的 4 字节 CRC，所以先记下总长度
+    g_fw_len = s_offset;
+
+    // 至少写满 4 字节才有 CRC 可取
+    if (s_offset >= 4) {
+        // 末尾 4 字节按小端拼成 32 位（PC 端就是这么追加的）
+        // s_base 是起始地址，s_offset - 4u 就是指向最后 4 个字节的位置
+        uint32_t tail = * (volatile uint32_t *) (s_base + s_offset - 4u);
+        g_fw_crc = tail;                            // 保存这个 CRC 值，供后面的 flash_check_app() 校验用
+
+        //有效固件长度要减掉这 4 字节：校验只算前面的真代码，不算 CRC 自己
+        g_fw_len = s_offset - 4u;
+    }
+
+    // 下载结束，把状态复位
+    s_active = 0;                                   // 状态机回到空闲，下次 0x36 必须重新经历 0x34
+
+    // 0x37 + 0x40 = 0x77（正响应）
+    r[0] = (uint8_t) (SID_TRANSFER_EXIT +UDS_POS_RESP_OFFSET);
+
+    // 发送 1 个字节的正响应：77
+    isotp_send(r, 1);
+}
