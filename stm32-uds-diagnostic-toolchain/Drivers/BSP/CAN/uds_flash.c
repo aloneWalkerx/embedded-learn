@@ -55,25 +55,39 @@ void uds_flash_reset(void)
     s_seq = 0;
 }
 
+/**
+ * @brief  处理 0x34 请求下载服务（申请开始刷写）
+ * @param  req: 请求缓冲区（如 34 00 44 08 01 00 00 00 01 00）
+ * @param  len: 请求长度
+ * @note   诊断仪说：“我要从地址 A 开始，下载大小为 S 的固件，你同意吗？”
+ *         这个函数负责检查权限、解析地址和大小，并检查地址是否越界。
+ */
 void uds_flash_download(uint8_t *req, uint16_t len)
 {
+    // alfid: 地址和长度的格式；addr_len: 地址占几字节；size_len: 大小占几字节；i: 循环变量
     uint8_t alfid, addr_len, size_len, i;
+    // addr: 要写入的起始地址；size: 固件总大小
     uint32_t addr = 0, size = 0;
-    //正响应：74 + 3 字节
+    // 正响应：74 + 3 字节
     uint8_t r[4];
 
-    //最短 3 字节：34 + ALFID + 至少 1 字节地址/长度
+    // 最短 3 字节：34 + ALFID + 至少 1 字节地址/长度
     if (len < 3) {uds_nrc(SID_DL_REQUEST, NRC_LENGTH); return; }
-    //只允许编程会话（10 02）或扩展会话（10 03）；默认会话 → 0x22
+
+    // 只允许编程会话（10 02）或扩展会话（10 03）；默认会话 → 0x22（条件不满足）
     if (uds_session() != SESS_PROGRAM && uds_session() != SESS_EXTENDED) {
         uds_nrc(SID_DL_REQUEST, NRC_COND); return;
     }
+
     // 没过 27 安全访问 → 0x33（没授权就不许写 Flash）
     if (!uds_unlocked()) {uds_nrc(SID_DL_REQUEST, NRC_SEC_DENIED); return; }
-    //地址长度格式标识
+
+    // 地址长度格式标识（Address And Length Format Identifier）
     alfid = req[2];
+
     // 低 4 位 = 地址占几个字节；0x44 的低 4 位是 4
     addr_len = (uint8_t) (alfid & DL_NIBBLE_MASK);
+
     // 高 4 位 = 长度占几个字节；0x44 的高 4 位也是 4
     size_len = (uint8_t) (alfid >> DL_NIBBLE_SHIFT);
 
@@ -83,12 +97,12 @@ void uds_flash_download(uint8_t *req, uint16_t len)
         uds_nrc(SID_DL_REQUEST, NRC_LENGTH); return;
     }
 
-    //地址和长度都是大端（高位在前），逐字节左移 8 位拼出来
+    // 地址和长度都是大端（高位在前），逐字节左移 8 位拼出来
     for (i = 0; i < addr_len; i++)addr = (addr << 8) | req[3 + i];
     for (i = 0; i < size_len; i++)size = (size << 8) | req[3 + addr_len + i];
 
-    //先判 size 与 base，避免 addr + size 在 uint32 里回绕
-    //四道门：地址不低于 APP_ADDR（别写掉 BOOT）、长度不小于 8、起点不越过 APP 区末尾、剩余空间够放 size（用减法避免溢出）
+    // 先判 size 与 base，避免 addr + size 在 uint32 里回绕
+    // 四道门：地址不低于 APP_ADDR（别写掉 BOOT）、长度不小于 8、起点不越过 APP 区末尾、剩余空间够放 size（用减法避免溢出）
     if (addr < APP_ADDR || size < DL_MIN_SIZE ||
     addr > (APP_ADDR +APP_SIZE_MAX) ||
     size > (APP_ADDR +APP_SIZE_MAX -addr)) {
@@ -96,24 +110,90 @@ void uds_flash_download(uint8_t *req, uint16_t len)
     }
 
     /* 检查全过，才登记这次下载 */
-    //允许后面的 0x36 进来
+    // 允许后面的 0x36 进来
     s_active = 1;
-    //写到哪
+    // 写到哪
     s_base = addr;
     // 一共写多少（含末尾 4 字节 CRC）
     s_size = size;
-    //当前写到第几字节
+    // 当前写到第几字节
     s_offset = 0;
-    //首块序号是 0（和 PC 端约好的，不是 1）
+    // 首块序号是 0（和 PC 端约好的，不是 1）
     s_seq = 0;
-    //0x34+0x40=74
+
+    // 0x34 + 0x40 = 0x74（正响应）
     r[0] = (uint8_t) (SID_DL_REQUEST +UDS_POS_RESP_OFFSET);
-    //长度格式：2 字节
+    // 长度格式：2 字节（告诉 PC 后面的数字用 2 个字节表示）
     r[1] = DL_LENFMT_2BYTE;
     // maxNumberOfBlockLength = 512 + 2：那 2 字节是 0x36 的 SID 和块序号，PC 看到 514 就知道每块数据最多给 512
-    //高字节 0x02
+    // 高字节 0x02
     r[2] = (uint8_t) ((DL_MAX_BLOCK_DATA +2) >> 8);
-    //低字节 0x02
+    // 低字节 0x02
     r[3] = (uint8_t) ((DL_MAX_BLOCK_DATA +2) & 0xFF);
     isotp_send(r, 4);
+}
+
+/**
+ * @brief  处理 0x36 传输数据服务（一块一块接收固件并写入 Flash）
+ * @param  req: 请求缓冲区（如 36 01 xx xx xx ...）
+ * @param  len: 请求长度
+ * @note   诊断仪把固件切块发来。这个函数负责核对块序号、把数据补全到4字节、
+ *         写进Flash，并回复“这块我收到了”。
+ */
+void uds_flash_transfer(uint8_t *req, uint16_t len)
+{
+    // 这一块真正带了多少数据字节
+    uint16_t dl;
+    // 补到 4 的倍数之后的长度
+    uint32_t n4;
+    // 正响应：76 + 块序号
+    uint8_t r[2];
+
+    // 没见过 0x34 就来 0x36，属于序列错误 → 0x24
+    if (!s_active) {uds_nrc(SID_TRANSFER, NRC_SEQUENCE); return; }
+
+    // 最短 2 字节：36 + 块序号
+    if (len < 2) {uds_nrc(SID_TRANSFER, NRC_LENGTH); return; }
+
+    // 序号必须连续，1 之后回绕到 0
+    // 丢帧、乱序、或 PC 从 1 开始编号，都会在这儿吃 0x73，让 PC 重发这块
+    if (req[1] != s_seq) {uds_nrc(SID_TRANSFER, NRC_BLOCK_SEQ); return; }
+
+    // 扣掉 SID 和块序号这 2 字节
+    dl = (uint16_t) (len - 2);
+
+    // 空块没意义；超过 512 会把 s_stage[516] 写爆 —— 都算长度错
+    if (dl == 0 || dl > DL_MAX_BLOCK_DATA) {
+        uds_nrc(SID_TRANSFER, NRC_LENGTH); return;
+    }
+
+    // 写超声明长度 → 0x31（地址/长度超范围）
+    if (s_offset + dl > s_size) {uds_nrc(SID_TRANSFER, NRC_RANGE); return; }
+
+    // 尾部补 0 到 4 字节对齐
+    // 先整块填 0xFF（= 擦除后的状态），再把真实数据盖上去：补 0xFF 而不是补 0，才不会在 Flash 里留一串 0x00
+    memset(s_stage, 0xFF, sizeof (s_stage));
+    memcpy(s_stage, &req[2], dl);
+
+    // 向上取整到 4 的倍数：(dl+3) & ~3，13 → 16、16 → 16
+    n4 = ((uint32_t)dl + 3u) & ~3u;
+
+    // 真正写 Flash；失败就退出下载状态并回 0x72（一般编程失败）
+    if (flash_program(s_base + s_offset, s_stage, n4) != FLASH_OK) {
+        s_active = 0;
+        uds_nrc(SID_TRANSFER, NRC_GENERAL_FAIL);
+        return;
+    }
+
+    // 偏移按"真实数据长度"推进，而不是补 0 之后的 n4 ——这样补的字节不占用户长度，最后一块才不会算多
+    s_offset += dl;
+
+    // 0~255 循环回绕
+    s_seq = (uint8_t) ((s_seq + 1) & 0xFFu);
+
+    // 正响应：76 + 回显刚收到的块序号，PC 拿它核对
+    // 0x36 + 0x40 = 0x76
+    r[0] = (uint8_t) (SID_TRANSFER +UDS_POS_RESP_OFFSET);
+    r[1] = req[1];
+    isotp_send(r, 2);
 }

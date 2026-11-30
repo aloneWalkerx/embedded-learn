@@ -680,8 +680,13 @@ void uds_request(uint8_t *req, uint16_t len)
         case SID_ROUTINE:
         svc_routine(req, len);
         break;
+        //处理 0x34 请求下载服务（申请开始刷写）
         case SID_DL_REQUEST:
         uds_flash_download(req, len);
+        break;
+        //处理 0x36 传输数据服务（一块一块接收固件并写入 Flash）
+        case SID_TRANSFER:
+        uds_flash_transfer(req, len);
         break;
         // 如果诊断仪发了个 0x99，在当前的 switch 列表里找不到对应的 case。
         // 说明这个服务还没实现或者不支持（比如还没写 0x27、0x31）。
