@@ -37,3 +37,4 @@ D:\embedded\embedded-learn\stm32-uds-diagnostic-toolchain\pc\EcuTool\bin\Debug\n
 D:\embedded\embedded-learn\stm32-uds-diagnostic-toolchain\pc\EcuTool\bin\Debug\net10.0-windows\runtimes\unix\lib\net10.0\System.IO.Ports.dll
 D:\embedded\embedded-learn\stm32-uds-diagnostic-toolchain\pc\EcuTool\bin\Debug\net10.0-windows\runtimes\win\lib\net10.0\System.IO.Ports.dll
 D:\embedded\embedded-learn\stm32-uds-diagnostic-toolchain\pc\EcuTool\obj\Debug\net10.0-windows\EcuTool.csproj.AssemblyReference.cache
+D:\embedded\embedded-learn\stm32-uds-diagnostic-toolchain\pc\EcuTool\obj\Debug\net10.0-windows\EcuTool.SerialForm.resources

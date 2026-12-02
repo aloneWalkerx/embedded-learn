@@ -27,6 +27,8 @@ namespace EcuTool
         private RichTextBox log = null!;
         // 定义一个私有的（private）标签变量，名字叫 lblStatus（用来显示当前状态的文字）
         private Label lblStatus = null!;
+        // 打开“串口助手”窗口的按钮
+        private Button btnSerial = null!;
 
         // 构造函数：当你 new MainForm() 的时候，会自动执行这里的代码
         public MainForm()
@@ -90,6 +92,16 @@ namespace EcuTool
                 Size = new Size(90, 30),
             };
 
+            // 第 5 个按钮 —— 打开串口助手窗口
+            btnSerial = new Button
+            {
+                Text = "串口助手",
+                // 接在“刷写”右边：X=410, Y=10
+                Location = new Point(410, 10),
+                // 尺寸：宽 90，高 30（和前面 4 个一样）
+                Size = new Size(90, 30),
+            };
+
             // 实例化进度条 bar
             bar = new ProgressBar
             {
@@ -140,6 +152,7 @@ namespace EcuTool
             {
                 // 把按钮、进度条、标签、日志框统统加进窗口
                 btnConnect, btnDisconnect, btnErase, btnFlash,
+                btnSerial,
                 bar, lblStatus, log,
             });
 
@@ -153,6 +166,8 @@ namespace EcuTool
             btnErase.Click += (s, e) => OnErase();
             // 为“刷写”按钮绑定点击事件，点击就执行 OnFlash()
             btnFlash.Click += (s, e) => OnFlash();
+            // 点它打开串口助手
+            btnSerial.Click += (s, e) => OnSerial();
 
             // 在日志框里输出一句灰色的话："界面就绪（D3 骨架）"
             AppendLog("界面就绪（D3 骨架）", Color.Gray);
@@ -199,6 +214,14 @@ namespace EcuTool
             AppendLog($"点击了：刷写，进度条 = {bar.Value}", Color.Purple);
             // 弹出一个系统提示框
             MessageBox.Show("刷写按钮通了（D3 占位）");
+        }
+
+        // 点击“串口助手”按钮，打开串口调试窗口
+        // Show(this) = 非模态窗口，主窗口还能操作；ShowDialog() 会锁住主窗口
+        private void OnSerial()
+        {
+            var f = new SerialForm();
+            f.Show(this);
         }
 
         // 你自己定义的函数：用来往日志框里加一行带颜色的字
