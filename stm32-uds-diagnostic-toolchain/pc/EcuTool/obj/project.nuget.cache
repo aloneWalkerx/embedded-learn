@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "dgSpecHash": "bxDIxVoNIy0=",
+  "success": true,
+  "projectFilePath": "D:\\embedded\\embedded-learn\\stm32-uds-diagnostic-toolchain\\pc\\EcuTool\\EcuTool.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.android-arm.runtime.native.system.io.ports\\10.0.15\\runtime.android-arm.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.android-arm64.runtime.native.system.io.ports\\10.0.15\\runtime.android-arm64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.android-x64.runtime.native.system.io.ports\\10.0.15\\runtime.android-x64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.android-x86.runtime.native.system.io.ports\\10.0.15\\runtime.android-x86.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.linux-arm.runtime.native.system.io.ports\\10.0.15\\runtime.linux-arm.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.linux-arm64.runtime.native.system.io.ports\\10.0.15\\runtime.linux-arm64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.linux-bionic-arm64.runtime.native.system.io.ports\\10.0.15\\runtime.linux-bionic-arm64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.linux-bionic-x64.runtime.native.system.io.ports\\10.0.15\\runtime.linux-bionic-x64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.linux-musl-arm.runtime.native.system.io.ports\\10.0.15\\runtime.linux-musl-arm.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.linux-musl-arm64.runtime.native.system.io.ports\\10.0.15\\runtime.linux-musl-arm64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.linux-musl-x64.runtime.native.system.io.ports\\10.0.15\\runtime.linux-musl-x64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.linux-x64.runtime.native.system.io.ports\\10.0.15\\runtime.linux-x64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.maccatalyst-arm64.runtime.native.system.io.ports\\10.0.15\\runtime.maccatalyst-arm64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.maccatalyst-x64.runtime.native.system.io.ports\\10.0.15\\runtime.maccatalyst-x64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.native.system.io.ports\\10.0.15\\runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.osx-arm64.runtime.native.system.io.ports\\10.0.15\\runtime.osx-arm64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\runtime.osx-x64.runtime.native.system.io.ports\\10.0.15\\runtime.osx-x64.runtime.native.system.io.ports.10.0.15.nupkg.sha512",
+    "C:\\Users\\46973\\.nuget\\packages\\system.io.ports\\10.0.15\\system.io.ports.10.0.15.nupkg.sha512"
+  ],
+  "logs": []
+}

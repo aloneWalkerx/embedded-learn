@@ -1,0 +1,221 @@
+// 引入系统基础库（相当于 C 语言的 #include <stdio.h>，提供控制台、基础数据类型的支持）
+using System;
+// 引入绘图库（提供 Point 坐标、Size 尺寸、Color 颜色、Font 字体等工具）
+using System.Drawing;
+// 引入 Windows 窗口库（提供 Form 窗口、Button 按钮、TextBox 文本框等控件）
+using System.Windows.Forms;
+
+// 定义一个叫 EcuTool 的“命名空间”（相当于把代码装进一个叫 EcuTool 的文件夹，防止跟别人的代码撞车）
+namespace EcuTool
+{
+    // 定义一个叫 MainForm 的类，并指明它继承自系统的 Form 类（也就是一个“窗口”）
+    // partial 表示这个类分成了两个文件写（一个是系统自动生成的，一个是你眼前这个），最后拼在一起
+    public partial class MainForm : Form
+    {
+        // 定义一个私有的（private）按钮变量，名字叫 btnConnect（连接按钮）
+        // = null! 的意思是：我现在还没给它分配内存，但我保证等会儿一定会分配，编译器你别报错
+        private Button btnConnect = null!;
+        // 定义一个私有的（private）按钮变量，名字叫 btnDisconnect（断开按钮）
+        private Button btnDisconnect = null!;
+        // 定义一个私有的（private）按钮变量，名字叫 btnErase（擦除按钮）
+        private Button btnErase = null!;
+        // 定义一个私有的（private）按钮变量，名字叫 btnFlash（刷写按钮）
+        private Button btnFlash = null!;
+        // 定义一个私有的（private）进度条变量，名字叫 bar
+        private ProgressBar bar = null!;
+        // 定义一个私有的（private）富文本框变量，名字叫 log（用来显示日志的滚动框）
+        private RichTextBox log = null!;
+        // 定义一个私有的（private）标签变量，名字叫 lblStatus（用来显示当前状态的文字）
+        private Label lblStatus = null!;
+
+        // 构造函数：当你 new MainForm() 的时候，会自动执行这里的代码
+        public MainForm()
+        {
+            // 调用系统自动生成的代码（用来初始化一些默认设定，暂时不用管它）
+            InitializeComponent();
+            // 调用你自己写的函数：用来在窗口上“画”出所有的按钮和输入框
+            BuildUi();
+        }
+
+        // 这是一个“事件处理函数”：当窗口刚加载出来的时候，系统会自动调用它（目前里面是空的）
+        private void MainForm_Load(object sender, EventArgs e)
+        {
+        }
+
+        // 自己写的函数：用来手工画界面
+        private void BuildUi()
+        {
+            // 实例化一个 Button 对象，并赋值给 btnConnect
+            // 后面的 { ... } 叫“对象初始化器”，相当于 new 完立刻给它填属性
+            btnConnect = new Button
+            { // 按钮属性开始
+                // 按钮上显示的文字叫 "连接"
+                Text = "连接",
+                // 按钮在窗口里的位置。Point(横坐标X, 纵坐标Y)，X=10，Y=10
+                Location = new Point(10, 10),
+                // 按钮的尺寸。Size(宽W, 高H)，宽=90，高=30
+                Size = new Size(90, 30),
+            }; // 按钮属性结束
+
+            // 实例化第二个按钮 btnDisconnect
+            btnDisconnect = new Button
+            {
+                // 按钮文字叫 "断开"
+                Text = "断开",
+                // 位置坐标：X=110, Y=10
+                Location = new Point(110, 10),
+                // 尺寸：宽90，高30
+                Size = new Size(90, 30),
+            };
+
+            // 实例化第三个按钮 btnErase
+            btnErase = new Button
+            {
+                // 按钮文字叫 "擦除"
+                Text = "擦除",
+                // 位置坐标：X=210, Y=10
+                Location = new Point(210, 10),
+                // 尺寸：宽90，高30
+                Size = new Size(90, 30),
+            };
+
+            // 实例化第四个按钮 btnFlash
+            btnFlash = new Button
+            {
+                // 按钮文字叫 "刷写"
+                Text = "刷写",
+                // 位置坐标：X=310, Y=10
+                Location = new Point(310, 10),
+                // 尺寸：宽90，高30
+                Size = new Size(90, 30),
+            };
+
+            // 实例化进度条 bar
+            bar = new ProgressBar
+            {
+                // 进度条的位置：X=10, Y=50
+                Location = new Point(10, 50),
+                // 进度条的尺寸：宽760，高24
+                Size = new Size(760, 24),
+                // 进度条的最小值为 0
+                Minimum = 0,
+                // 进度条的最大值为 100
+                Maximum = 100,
+                // 布局锚点：让进度条紧贴窗口顶部、左侧和右侧，窗口拉宽时它也会跟着拉宽
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            };
+
+            // 实例化状态标签 lblStatus
+            lblStatus = new Label
+            {
+                // 标签文字显示 "未连接"
+                Text = "未连接",
+                // 标签的位置：X=10, Y=80
+                Location = new Point(10, 80),
+                // 自动调整大小：文字有多长，标签就自动撑多大
+                AutoSize = true,
+            };
+
+            // 实例化日志文本框 log
+            log = new RichTextBox
+            {
+                // 文本框的位置：X=10, Y=105
+                Location = new Point(10, 105),
+                // 文本框的尺寸：宽760，高320
+                Size = new Size(760, 320),
+                // 只读属性：用户只能看，不能在里面打字修改
+                ReadOnly = true,
+                // 背景颜色设为白色
+                BackColor = Color.White,
+                // 字体设为 "Consolas"（一种等宽字体，看代码很舒服），字号 9
+                Font = new Font("Consolas", 9F),
+                // 布局锚点：四个方向全锚定，窗口怎么拉伸，它就在四个方向跟着变
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom
+                       | AnchorStyles.Left | AnchorStyles.Right,
+            };
+
+            // 把所有刚才做好的控件，全部添加到窗口里（否则它们不会显示出来）
+            // AddRange 可以一次性添加多个控件（相当于 C 语言里把它们全挂到窗口的链表里）
+            Controls.AddRange(new Control[]
+            {
+                // 把按钮、进度条、标签、日志框统统加进窗口
+                btnConnect, btnDisconnect, btnErase, btnFlash,
+                bar, lblStatus, log,
+            });
+
+            // 为“连接”按钮绑定点击事件
+            // (s, e) => OnConnect() 是一个 Lambda 表达式（相当于 C 语言的回调函数）
+            // 意思是：如果按钮被点击了（发生 Click 事件），就去执行 OnConnect() 函数
+            btnConnect.Click += (s, e) => OnConnect();
+            // 为“断开”按钮绑定点击事件，点击就执行 OnDisconnect()
+            btnDisconnect.Click += (s, e) => OnDisconnect();
+            // 为“擦除”按钮绑定点击事件，点击就执行 OnErase()
+            btnErase.Click += (s, e) => OnErase();
+            // 为“刷写”按钮绑定点击事件，点击就执行 OnFlash()
+            btnFlash.Click += (s, e) => OnFlash();
+
+            // 在日志框里输出一句灰色的话："界面就绪（D3 骨架）"
+            AppendLog("界面就绪（D3 骨架）", Color.Gray);
+        }
+
+        // 点击“连接”按钮时，实际执行的代码
+        private void OnConnect()
+        {
+            // 把底部状态标签的文字改成 "已连接（假的）"
+            lblStatus.Text = "已连接（假的）";
+            // 在日志框里输出绿色的文字："点击了：连接"
+            AppendLog("点击了：连接", Color.Green);
+            // 弹出一个系统提示框，显示："连接按钮通了（D3 占位）"
+            MessageBox.Show("连接按钮通了（D3 占位）");
+        }
+
+        // 点击“断开”按钮时，实际执行的代码
+        private void OnDisconnect()
+        {
+            // 把底部状态标签的文字改回 "未连接"
+            lblStatus.Text = "未连接";
+            // 在日志框里输出深橙色的文字："点击了：断开"
+            AppendLog("点击了：断开", Color.DarkOrange);
+            // 弹出一个系统提示框
+            MessageBox.Show("断开按钮通了（D3 占位）");
+        }
+
+        // 点击“擦除”按钮时，实际执行的代码
+        private void OnErase()
+        {
+            // 在日志框里输出蓝色的文字："点击了：擦除"
+            AppendLog("点击了：擦除", Color.Blue);
+            // 弹出一个系统提示框
+            MessageBox.Show("擦除按钮通了（D3 占位）");
+        }
+
+        // 点击“刷写”按钮时，实际执行的代码
+        private void OnFlash()
+        {
+            // 把进度条的当前进度值设置为 50（也就是走到一半）
+            bar.Value = 50;
+            // 在日志框里输出紫色文字："点击了：刷写，进度条 = 50"
+            // $"" 是 C# 的插值字符串，大括号里的东西会被当成变量计算
+            AppendLog($"点击了：刷写，进度条 = {bar.Value}", Color.Purple);
+            // 弹出一个系统提示框
+            MessageBox.Show("刷写按钮通了（D3 占位）");
+        }
+
+        // 你自己定义的函数：用来往日志框里加一行带颜色的字
+        private void AppendLog(string text, Color color)
+        {
+            // 把光标（也就是下一步输入文字的位置）定位到日志框的最末尾
+            log.SelectionStart = log.TextLength;
+            // 取消任何选中状态（如果选中了字，打字会覆盖掉原来的内容）
+            log.SelectionLength = 0;
+            // 设置接下来要输入的这行字的颜色（由参数 color 决定）
+            log.SelectionColor = color;
+            // 把文字加进去，并在后面换行（Environment.NewLine 在 Windows 下就是 \r\n）
+            log.AppendText(text + Environment.NewLine);
+            // 把字体颜色改回默认颜色，以免影响下一句输入
+            log.SelectionColor = log.ForeColor;
+            // 让日志框的滚动条自动滚到最下面，保证用户随时看到最新的日志
+            log.ScrollToCaret();
+        }
+    }
+}
