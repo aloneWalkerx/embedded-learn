@@ -169,8 +169,8 @@ namespace EcuTool
             // 点它打开串口助手
             btnSerial.Click += (s, e) => OnSerial();
 
-            // 在日志框里输出一句灰色的话："界面就绪（D3 骨架）"
-            AppendLog("界面就绪（D3 骨架）", Color.Gray);
+            // 在日志框里输出一句灰色的话："界面就绪"
+            AppendLog("界面就绪", Color.Gray);
         }
 
         // 点击“连接”按钮时，实际执行的代码

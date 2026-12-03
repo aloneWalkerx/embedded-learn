@@ -40,6 +40,8 @@ namespace EcuTool
         // 定义串口对象。? 表示它可能为 null（因为还没打开）
         private SerialPort? _sp;
 
+        //定义日志对象
+        private Logger _logger = null!;
         // 构造函数，创建窗口时执行
         public SerialForm()
         {
@@ -51,6 +53,11 @@ namespace EcuTool
             StartPosition = FormStartPosition.CenterParent;
             // 调用自己的函数，画出界面
             BuildUi();
+            // ★ 顺序很重要：log 控件是在 BuildUi() 里创建的，
+            //   所以 Logger 必须等 BuildUi() 执行完才能挂上去，
+            //   否则 new Logger(log) 里的 log 还是 null，一用就空引用。
+            _logger = new Logger(log);
+            _logger.Info("串口助手就绪（日志已启用）");
             // 调用自己的函数，扫描电脑上插了哪些串口
             RefreshPorts();
             // 构造函数结束
@@ -191,7 +198,7 @@ namespace EcuTool
                 cboPort.SelectedIndex = 0;
 
             // 在日志里打印找到了哪些串口
-            AppendLog("端口: " + (ports.Length == 0 ? "(没找到)" : string.Join(", ", ports)), Color.Gray);
+            _logger.Info("端口: " + (ports.Length == 0 ? "(没找到)" : string.Join(", ", ports)));
         }
 
         // 打开或关闭串口（点同一个按钮切换状态）
@@ -207,13 +214,13 @@ namespace EcuTool
             // 防呆：如果下拉框里没选端口
             if (string.IsNullOrWhiteSpace(cboPort.Text))
             {
-                AppendLog("先选一个端口（点“刷新”）", Color.Red);
+                _logger.Info("先选一个端口（点“刷新”）");
                 return;
             }
             // 防呆：把波特率输入框的文字转成数字，如果转换失败或<=0，说明乱填的
             if (!int.TryParse(cboBaud.Text, out int baud) || baud <= 0)
             {
-                AppendLog("波特率不对，填 115200 或 2000000", Color.Red);
+                _logger.Info("波特率不对，填 115200 或 2000000");
                 return;
             }
 
@@ -235,14 +242,14 @@ namespace EcuTool
                 _sp = sp;
                 // 按钮文字变成“关闭”
                 btnOpen.Text = "关闭";
-                AppendLog($"已打开 {cboPort.Text} @ {baud} 8N1", Color.Green);
+                _logger.Ok($"已打开 {cboPort.Text} @ {baud} 8N1");
             }
             catch (Exception ex)
             {
                 // 如果打开失败（比如被别的软件占用了），把对象置空，恢复按钮文字，打印红色报错
                 _sp = null;
                 btnOpen.Text = "打开";
-                AppendLog("打开失败: " + ex.Message, Color.Red);
+                _logger.Error("打开失败: " + ex.Message);
             }
         }
 
@@ -263,14 +270,14 @@ namespace EcuTool
             }
             catch (Exception ex)
             {
-                AppendLog("关闭时出错: " + ex.Message, Color.Red);
+                _logger.Info("关闭时出错: " + ex.Message);
             }
             finally
             {
                 // 不管成功失败，finally 里的代码一定会执行
                 _sp = null;
                 btnOpen.Text = "打开";
-                AppendLog("已关闭", Color.Gray);
+                _logger.Info("已关闭");
             }
         }
 
@@ -299,7 +306,7 @@ namespace EcuTool
             catch (Exception ex)
             {
                 // 异常处理：如果窗口关了，这里可能会报错，用 try-catch 吞掉
-                try { BeginInvoke(new Action(() => AppendLog("接收异常: " + ex.Message, Color.Red))); }
+                try { BeginInvoke(new Action(() => _logger.Error("接收异常: " + ex.Message))); }
                 catch { /* 窗口已关，忽略 */ }
             }
         }
@@ -310,12 +317,12 @@ namespace EcuTool
             // 如果勾选了 HEX 模式
             if (chkHex.Checked)
                 // BitConverter.ToString 自动把字节数组转成 "AA-55-01" 这种格式
-                AppendLog($"RX({buf.Length}): {BitConverter.ToString(buf)}", Color.DarkGreen);
+                _logger.Info($"RX({buf.Length}): {BitConverter.ToString(buf)}");
             else
             {
                 // 如果是普通文本模式，把字节翻译成 ASCII 码
                 string text = Encoding.ASCII.GetString(buf).Replace("\r", "\\r").Replace("\n", "\\n");
-                AppendLog($"RX({buf.Length}): {text}", Color.DarkGreen);
+                _logger.Info($"RX({buf.Length}): {text}");
             }
         }
 
@@ -325,7 +332,7 @@ namespace EcuTool
             // 防呆：没开串口不许发
             if (_sp == null || !_sp.IsOpen)
             {
-                AppendLog("串口没打开", Color.Red);
+                _logger.Info("串口没打开");
                 return;
             }
 
@@ -337,7 +344,7 @@ namespace EcuTool
                 // 尝试把 "AA 55 01" 这种字符串解析成真正的字节数组
                 if (!TryParseHex(txtSend.Text, out data))
                 {
-                    AppendLog("HEX 格式不对，示例：AA 55 01 02 03", Color.Red);
+                    _logger.Info("HEX 格式不对，示例：AA 55 01 02 03");
                     return;
                 }
             }
@@ -352,11 +359,11 @@ namespace EcuTool
                 // 真正发送数据
                 _sp.Write(data, 0, data.Length);
                 // 在日志里打印发出了什么
-                AppendLog($"TX({data.Length}): {BitConverter.ToString(data)}", Color.Blue);
+                _logger.Info($"TX({data.Length}): {BitConverter.ToString(data)}");
             }
             catch (Exception ex)
             {
-                AppendLog("发送失败: " + ex.Message, Color.Red);
+                _logger.Info("发送失败: " + ex.Message);
             }
         }
 
@@ -365,7 +372,7 @@ namespace EcuTool
         {
             if (_sp == null || !_sp.IsOpen)
             {
-                AppendLog("串口没打开", Color.Red);
+                _logger.Info("串口没打开");
                 return;
             }
 
@@ -379,11 +386,11 @@ namespace EcuTool
             {
                 // 一口气发出 1000 个字节
                 _sp.Write(data, 0, data.Length);
-                AppendLog($"TX(1000): 00 01 02 … FF 00 …（第 1 字节 00、第 256 字节 FF）", Color.Blue);
+                _logger.Info($"TX(1000): 00 01 02 … FF 00 …（第 1 字节 00、第 256 字节 FF）");
             }
             catch (Exception ex)
             {
-                AppendLog("连发失败: " + ex.Message, Color.Red);
+                _logger.Info("连发失败: " + ex.Message);
             }
         }
 
