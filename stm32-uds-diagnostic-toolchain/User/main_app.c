@@ -52,23 +52,23 @@ int main(void)
     //#define APP_STRESS 1
 
     //#if APP_STRESS
-    // printf("=== APP 压测模式：持续发 0x7E8 ===\r\n");
-    //{
-    //   uint8_t stress[8] = {0x02, 0x7E, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC};
-    //  while (1)
+    //  printf("=== APP 压测模式：持续发 0x7E8 ===\r\n");
     // {
-    //     CAN2_SendStd(ISO_TX_ID, stress, 8);     /* 0x7E8 */
+    //  uint8_t stress[8] = {0x02, 0x7E, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC};
+    //  while (1)
+    //  {
+    //      CAN2_SendStd(ISO_TX_ID, stress, 8);     /* 0x7E8 */
     //      delay_us(500);                          /* 0.5ms + 发送时间 ≈ 1000 帧/秒 */
-    //   }
-    //  }
-    //#else
+    //    }
+    // }
+    // #else
     //  while (1) {
 
-    //    uds_poll();
+    //  uds_poll();
 
     // }
 
-    //#endif
+    // #endif
 
     //////////////////////////////////////////////////
 
