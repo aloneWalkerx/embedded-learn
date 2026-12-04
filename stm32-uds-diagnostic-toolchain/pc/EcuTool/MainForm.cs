@@ -4,6 +4,8 @@ using System;
 using System.Drawing;
 // 引入 Windows 窗口库（提供 Form 窗口、Button 按钮、TextBox 文本框等控件）
 using System.Windows.Forms;
+// 线程安全队列（收线程入队、UI 线程出队）
+using System.Collections.Concurrent;
 
 // 定义一个叫 EcuTool 的“命名空间”（相当于把代码装进一个叫 EcuTool 的文件夹，防止跟别人的代码撞车）
 namespace EcuTool
@@ -34,6 +36,36 @@ namespace EcuTool
         private Logger _logger = null!;
         private ICanChannel? _can;
 
+        // 收线程 → 队列 → UI 定时器批量取 ──
+        // ConcurrentQueue：多线程同时读写不用自己加锁
+        private readonly ConcurrentQueue<(int id, byte[] data)> _q = new();
+        // 定义一个 WinForms 定时器。?
+        // 加 ? 表示它初始可能为 null，等会儿在构造函数里才会 new 出来。
+        // 这个定时器专门用来定时刷新界面的统计数据（比如每秒更新一次帧率）。
+        private System.Windows.Forms.Timer? _uiTimer;
+
+        // 定义一个标签（Label），用来显示当前的收发速率（比如显示 "帧: 5000  速率: 1000 帧/秒"）。
+        private Label lblRate = null!;
+
+        // 定义一个按钮（Button），通常用来触发“压力测试”（模拟高并发收帧）。
+        private Button btnStress = null!;
+
+        // 定义一个按钮（Button），用来打开我们刚才写的那个“Invoke vs BeginInvoke”的线程演示窗口。
+        private Button btnThread = null!;
+
+        // 定义一个长整型变量，用来记录从程序启动到现在，总共收到了多少帧数据。
+        // 这个数字只增不减。
+        private long _frameCount;
+
+        // 定义一个长整型变量，记录“上一次统计时”的帧数。
+        // 作用是：比如现在是第 6000 帧，上次统计是第 5000 帧，那差值 1000 就是这 0.5 秒内新收到的帧数。
+        private long _lastCount;
+
+        // 定义一个 DateTime 类型的变量，记录“上一次统计的时间点”。
+        // 初始值为程序刚启动的那一刻（DateTime.Now）。
+        // 结合上面的 _lastCount，就能利用公式：“(当前帧数 - 上次帧数) / (当前时间 - 上次时间) = 帧率（fps）”。
+        private DateTime _lastStat = DateTime.Now;
+
         // 构造函数：当你 new MainForm() 的时候，会自动执行这里的代码
         public MainForm()
         {
@@ -44,6 +76,11 @@ namespace EcuTool
             // ★ BuildUi 里才创建 log，所以 Logger 必须在这之后挂
             _logger = new Logger(log);
             _logger.Info("主窗口就绪");
+
+            // UI 定时器，每 50ms 批量取一次队列（不要每帧刷界面）
+            _uiTimer = new System.Windows.Forms.Timer { Interval = 50 };
+            _uiTimer.Tick += (s, e) => DrainQueue();
+            _uiTimer.Start();
         }
 
         // 这是一个“事件处理函数”：当窗口刚加载出来的时候，系统会自动调用它（目前里面是空的）
@@ -117,6 +154,31 @@ namespace EcuTool
                 Size = new Size(110, 30),
             };
 
+            // 模拟高帧率压测（往队列里直接塞 5000 帧）
+            btnStress = new Button
+            {
+                Text = "压测5000",
+                Location = new Point(610, 10),
+                Size = new Size(90, 30),
+            };
+
+            // 第 7 个按钮 —— 打开线程演示窗口
+            btnThread = new Button
+            {
+                Text = "线程演示",
+                Location = new Point(710, 10),
+                Size = new Size(100, 30),
+            };
+
+            // 右下角统计标签（帧数 / 队列长度 / 速率）
+            lblRate = new Label
+            {
+                Text = "帧: 0   队列: 0   速率: 0 帧/秒",
+                Location = new Point(560, 84),
+                AutoSize = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            };
+
             // 实例化进度条 bar
             bar = new ProgressBar
             {
@@ -169,7 +231,9 @@ namespace EcuTool
                 btnConnect, btnDisconnect, btnErase, btnFlash,
                 btnSerial,
                 btnCan,
-                bar, lblStatus, log,
+                btnStress,
+                btnThread,
+                bar, lblStatus, log, lblRate,
             });
 
             // 为“连接”按钮绑定点击事件
@@ -185,6 +249,8 @@ namespace EcuTool
             // 点它打开串口助手
             btnSerial.Click += (s, e) => OnSerial();
             btnCan.Click += (s, e) => OnCanSelfTest();
+            btnStress.Click += (s, e) => OnStress();
+            btnThread.Click += (s, e) => new ThreadDemoForm().Show(this);
 
             // 在日志框里输出一句灰色的话："界面就绪"
             AppendLog("界面就绪", Color.Gray);
@@ -251,12 +317,8 @@ namespace EcuTool
                 // 这个 COM13 是你插上 USB-CAN 盒子后，电脑设备管理器里虚拟出来的串口
                 var can = new CanChannel { PortName = "COM13" };
 
-                // 订阅“收到 CAN 帧”的事件。
-                // (id, data) 是 Lambda 表达式，一旦底层收到数据，就会执行这里的 _logger.Info
-                // {id:X3} 表示把 ID 转成 3 位十六进制（如 0x7E0 显示为 7E0）
-                // BitConverter.ToString(data) 把字节数组转成 "AA-BB-CC" 的格式
-                can.FrameReceived += (id, data) =>
-                    _logger.Info($"[CAN] {id:X3} <- {BitConverter.ToString(data)}");
+                // 收线程里绝不做 UI —— 只入队，一行日志都不打
+                can.FrameReceived += (id, data) => _q.Enqueue((id, data));
 
                 // 尝试打开通道（底层就是打开 COM13 串口）
                 if (!can.Open(0))
@@ -284,6 +346,78 @@ namespace EcuTool
                 // 如果发生任何没预料到的异常（比如拔线了），打红字日志
                 _logger.Error("CAN 自检失败: " + ex.Message);
             }
+        }
+
+        // ============================================================
+        // UI 定时器批量出队（每 50ms 一次，最多取 200 帧）
+        // ============================================================
+        // 从队列中批量取出数据并处理（相当于“消费者”）
+        private void DrainQueue()
+        {
+            // 记录本次取了多少帧
+            int n = 0;
+            // 用来记录取出的第一帧数据（用于打日志）
+            // (int id, byte[] data) 这是一个“元组”，相当于临时定义了一个包含两个成员的小结构体
+            (int id, byte[] data) first = (0, Array.Empty<byte>());
+            // 标记这次有没有取到数据
+            bool hasFirst = false;
+
+            // 一次最多取 200 帧：取太多会卡界面，取太少队列会涨
+            // 这是一个定时器，比如每 50 毫秒执行一次。每次执行最多处理 200 个，防止一次性处理几万条导致界面假死。
+            // _q.TryDequeue(out var f) 意思是：尝试从队列头部拿一个数据，如果拿到了返回 true，否则 false。
+            while (n < 200 && _q.TryDequeue(out var f))
+            {
+                // 如果是本次取出的第一帧，就把它的引用存下来
+                if (!hasFirst) { first = f; hasFirst = true; }
+                // 计数器加一
+                n++;
+                // 总帧数加一
+                _frameCount++;
+            }
+
+            // 每个 tick 只打一行，避免日志刷屏（这正是 D9 要解决的问题）
+            // 试想一下，如果取出了 200 帧，在屏幕上打 200 行字，那界面的滚动条会直接卡死。
+            // 所以这里只把拿到的“第一帧”打出来，代表一下就行了。
+            if (hasFirst)
+                _logger.Info($"[CAN] {first.id:X3} <- {BitConverter.ToString(first.data)}   本 tick 共 {n} 帧");
+
+            // 每 0.5 秒更新一次统计
+            // DateTime.Now 获取当前系统时间
+            var now = DateTime.Now;
+            // 计算距离上次统计过了多少秒
+            double sec = (now - _lastStat).TotalSeconds;
+
+            // 如果过了 0.5 秒，就计算一次帧率
+            if (sec >= 0.5)
+            {
+                // 帧率计算：(当前总帧数 - 上次总帧数) / 时间差
+                // 比如 0.5 秒内增加了 500 帧，那 500 / 0.5 = 1000 帧/秒
+                double fps = (_frameCount - _lastCount) / sec;
+
+                // 更新界面左下角或右下角的标签
+                // F0 的意思是：浮点数，保留 0 位小数
+                lblRate.Text = $"帧数: {_frameCount}   队列: {_q.Count}   速率: {fps:F0} 帧/秒";
+
+                // 更新“上次统计的时间”和“上次统计的总帧数”，为下一次计算做准备
+                _lastStat = now;
+                _lastCount = _frameCount;
+            }
+        }
+
+        // 模拟 1000 帧/秒（把 5000 帧直接塞进队列）
+        // 这是一个测试按钮的事件处理函数（相当于“生产者”）
+        private void OnStress()
+        {
+            // 循环 5000 次
+            for (int i = 0; i < 5000; i++)
+            {
+                // 往并发队列 _q 里硬塞 5000 帧假数据
+                // 每一帧的 ID 都是 0x7E8，数据都是 02 7E 00...
+                _q.Enqueue((0x7E8, new byte[] { 0x02, 0x7E, 0x00, 0, 0, 0, 0, 0 }));
+            }
+
+            // 在日志里打印提示
+            _logger.Info("已注入 5000 帧到队列（模拟高帧率），看右下角统计");
         }
 
         // 你自己定义的函数：用来往日志框里加一行带颜色的字
