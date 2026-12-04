@@ -29,6 +29,10 @@ namespace EcuTool
         private Label lblStatus = null!;
         // 打开“串口助手”窗口的按钮
         private Button btnSerial = null!;
+        // CAN 自检按钮 + 日志 + 通道对象
+        private Button btnCan = null!;
+        private Logger _logger = null!;
+        private ICanChannel? _can;
 
         // 构造函数：当你 new MainForm() 的时候，会自动执行这里的代码
         public MainForm()
@@ -37,6 +41,9 @@ namespace EcuTool
             InitializeComponent();
             // 调用你自己写的函数：用来在窗口上“画”出所有的按钮和输入框
             BuildUi();
+            // ★ BuildUi 里才创建 log，所以 Logger 必须在这之后挂
+            _logger = new Logger(log);
+            _logger.Info("主窗口就绪");
         }
 
         // 这是一个“事件处理函数”：当窗口刚加载出来的时候，系统会自动调用它（目前里面是空的）
@@ -102,6 +109,14 @@ namespace EcuTool
                 Size = new Size(90, 30),
             };
 
+            //：第 6 个按钮 —— CAN 自检（打开 COM13、发 3E 00、看有没有回 7E 00）
+            btnCan = new Button
+            {
+                Text = "CAN 自检",
+                Location = new Point(510, 10),
+                Size = new Size(110, 30),
+            };
+
             // 实例化进度条 bar
             bar = new ProgressBar
             {
@@ -153,6 +168,7 @@ namespace EcuTool
                 // 把按钮、进度条、标签、日志框统统加进窗口
                 btnConnect, btnDisconnect, btnErase, btnFlash,
                 btnSerial,
+                btnCan,
                 bar, lblStatus, log,
             });
 
@@ -168,6 +184,7 @@ namespace EcuTool
             btnFlash.Click += (s, e) => OnFlash();
             // 点它打开串口助手
             btnSerial.Click += (s, e) => OnSerial();
+            btnCan.Click += (s, e) => OnCanSelfTest();
 
             // 在日志框里输出一句灰色的话："界面就绪"
             AppendLog("界面就绪", Color.Gray);
@@ -222,6 +239,51 @@ namespace EcuTool
         {
             var f = new SerialForm();
             f.Show(this);
+        }
+
+        // CAN 自检 —— 打开分析仪、发一帧 3E 00、看 ECU 回不回 7E 00
+        // 注意：PortName 要填分析仪的口（你这台是 COM13），不是板子的 COM5
+        private void OnCanSelfTest()
+        {
+            try
+            {
+                // 实例化之前写好的 CanChannel 类，并指定串口号为 "COM13"
+                // 这个 COM13 是你插上 USB-CAN 盒子后，电脑设备管理器里虚拟出来的串口
+                var can = new CanChannel { PortName = "COM13" };
+
+                // 订阅“收到 CAN 帧”的事件。
+                // (id, data) 是 Lambda 表达式，一旦底层收到数据，就会执行这里的 _logger.Info
+                // {id:X3} 表示把 ID 转成 3 位十六进制（如 0x7E0 显示为 7E0）
+                // BitConverter.ToString(data) 把字节数组转成 "AA-BB-CC" 的格式
+                can.FrameReceived += (id, data) =>
+                    _logger.Info($"[CAN] {id:X3} <- {BitConverter.ToString(data)}");
+
+                // 尝试打开通道（底层就是打开 COM13 串口）
+                if (!can.Open(0))
+                {
+                    // 如果打开失败，大概率是因为你开着官方的 USBCAN 软件，它把 COM13 占用了
+                    _logger.Error("CAN 打开失败（COM13 被占用？先关掉 USBCAN 软件）");
+                    return;
+                }
+                // 打开成功，打绿字日志。注意：USB端是 2Mbps，CAN总线端是 500kbps
+                _logger.Ok("CAN 已打开 COM13 @2Mbps，总线 500k");
+
+                // 发送一帧测试数据。
+                // ID = 0x7E0（UDS诊断请求的标准ID）
+                // 数据 = 02 3E 00 00 00 00 00 00（这是一个 UDS 的 0x3E 心跳包单帧）
+                can.Send(0x7E0, new byte[] { 0x02, 0x3E, 0x00, 0, 0, 0, 0, 0 });
+                // 打印发送日志
+                _logger.Info("已发送 7E0 <- 02 3E 00 00 00 00 00 00");
+
+                // 把刚才创建的 can 对象存到全局变量（成员变量）_can 里面
+                // 这样后面写 0x22 读数据、0x27 解锁的时候，就可以直接拿 _can 来发了
+                _can = can;      // 留着，后面 D9/D13 继续用
+            }
+            catch (Exception ex)
+            {
+                // 如果发生任何没预料到的异常（比如拔线了），打红字日志
+                _logger.Error("CAN 自检失败: " + ex.Message);
+            }
         }
 
         // 你自己定义的函数：用来往日志框里加一行带颜色的字

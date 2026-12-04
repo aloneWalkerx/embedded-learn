@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("EcuTool")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6101e5a86c5a64e7dd42475304a7ad07030fbead")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+72799db2d328a5abb9715114978cbf9db60c73ba")]
 [assembly: System.Reflection.AssemblyProductAttribute("EcuTool")]
 [assembly: System.Reflection.AssemblyTitleAttribute("EcuTool")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
