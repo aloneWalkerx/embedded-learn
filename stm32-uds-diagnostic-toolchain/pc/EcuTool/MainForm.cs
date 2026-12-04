@@ -6,6 +6,8 @@ using System.Drawing;
 using System.Windows.Forms;
 // 线程安全队列（收线程入队、UI 线程出队）
 using System.Collections.Concurrent;
+// 读进程 CPU 占用 / 内存
+using System.Diagnostics;
 
 // 定义一个叫 EcuTool 的“命名空间”（相当于把代码装进一个叫 EcuTool 的文件夹，防止跟别人的代码撞车）
 namespace EcuTool
@@ -65,6 +67,9 @@ namespace EcuTool
         // 初始值为程序刚启动的那一刻（DateTime.Now）。
         // 结合上面的 _lastCount，就能利用公式：“(当前帧数 - 上次帧数) / (当前时间 - 上次时间) = 帧率（fps）”。
         private DateTime _lastStat = DateTime.Now;
+        // CPU 占用统计
+        private TimeSpan _lastCpu;
+        private DateTime _lastCpuTime = DateTime.Now;
 
         // 构造函数：当你 new MainForm() 的时候，会自动执行这里的代码
         public MainForm()
@@ -396,12 +401,29 @@ namespace EcuTool
 
                 // 更新界面左下角或右下角的标签
                 // F0 的意思是：浮点数，保留 0 位小数
-                lblRate.Text = $"帧数: {_frameCount}   队列: {_q.Count}   速率: {fps:F0} 帧/秒";
+                lblRate.Text = $"帧数: {_frameCount}   队列: {_q.Count}   速率: {fps:F0} 帧/秒" + CpuMemText(now);
 
                 // 更新“上次统计的时间”和“上次统计的总帧数”，为下一次计算做准备
                 _lastStat = now;
                 _lastCount = _frameCount;
             }
+        }
+
+        // 算 CPU 占用（%）和托管内存（MB），拼到统计标签后面
+        private string CpuMemText(DateTime now)
+        {
+            double dt = (now - _lastCpuTime).TotalMilliseconds;
+            if (dt <= 0) return "";
+
+            var proc = Process.GetCurrentProcess();
+            var cpu = proc.TotalProcessorTime;
+            double pct = (cpu - _lastCpu).TotalMilliseconds / dt / Environment.ProcessorCount * 100.0;
+
+            _lastCpu = cpu;
+            _lastCpuTime = now;
+
+            long memMb = GC.GetTotalMemory(false) / 1024 / 1024;
+            return $"   CPU: {pct:F0}%   内存: {memMb} MB";
         }
 
         // 模拟 1000 帧/秒（把 5000 帧直接塞进队列）

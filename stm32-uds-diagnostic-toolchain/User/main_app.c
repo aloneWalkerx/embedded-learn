@@ -46,6 +46,32 @@ int main(void)
     isotp_init(ISO_RX_ID, ISO_TX_ID);
     uds_init();
 
+    //////////////////////////////////////////////////
+
+    /* ===== D11 压测开关：1 = 只发帧（压测）；0 = 正常诊断 ===== */
+    //#define APP_STRESS 1
+
+    //#if APP_STRESS
+    // printf("=== APP 压测模式：持续发 0x7E8 ===\r\n");
+    //{
+    //   uint8_t stress[8] = {0x02, 0x7E, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC};
+    //  while (1)
+    // {
+    //     CAN2_SendStd(ISO_TX_ID, stress, 8);     /* 0x7E8 */
+    //      delay_us(500);                          /* 0.5ms + 发送时间 ≈ 1000 帧/秒 */
+    //   }
+    //  }
+    //#else
+    //  while (1) {
+
+    //    uds_poll();
+
+    // }
+
+    //#endif
+
+    //////////////////////////////////////////////////
+
     while (1) {
         uds_poll();                                 /* S3 超时、挂起计时等都在这 */
     }
