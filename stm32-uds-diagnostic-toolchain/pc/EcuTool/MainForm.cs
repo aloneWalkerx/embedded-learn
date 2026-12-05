@@ -1,5 +1,5 @@
 // ============================================================
-// D13 收发界面（逐行注释版）
+// 收发界面（逐行注释版）
 // 这个文件负责：窗口上所有控件、连接/断开、发 HEX 请求、收帧入队、定时刷新 UI
 // ============================================================
 
@@ -53,6 +53,8 @@ namespace EcuTool
         private Button btnVin = null!;
         // 解锁按钮
         private Button btnUnlock = null!;
+        // 擦除 APP 按钮
+        private Button btnErase = null!;
         // 请求输入框（HEX 文本，例如 "02 3E 00 00 00 00 00 00"）
         private TextBox txtReq = null!;
         // “发送”按钮
@@ -141,7 +143,7 @@ namespace EcuTool
         {
             // 客户区尺寸（不含标题栏）：宽 800、高 640
             // 比 Designer 默认的 450 高，因为要多放一行“请求 HEX”
-            ClientSize = new Size(880, 640);
+            ClientSize = new Size(1000, 640);
 
             // 标签“端口”：AutoSize=true 表示宽度随文字自动撑开
             var lblPort = new Label { Text = "端口", Location = new Point(10, 14), AutoSize = true };
@@ -166,6 +168,8 @@ namespace EcuTool
             btnVin = new Button { Text = "读 VIN", Location = new Point(775, 10), Size = new Size(90, 30) };
             // 一键解锁（27 01 + 27 02）
             btnUnlock = new Button { Text = "解锁 27", Location = new Point(850, 46), Size = new Size(85, 36) };
+            // D17：擦除 APP（放第一行末尾，避免第二行挤）
+            btnErase = new Button { Text = "擦除 APP", Location = new Point(875, 10), Size = new Size(95, 30) };
 
             // 标签“请求 HEX”
             var lblReq = new Label { Text = "请求 HEX", Location = new Point(10, 52), AutoSize = true };
@@ -174,7 +178,7 @@ namespace EcuTool
             txtReq = new TextBox
             {
                 Location = new Point(105, 48),
-                Size = new Size(500, 25),
+                Size = new Size(440, 25),
                 Text = "02 3E 00 00 00 00 00 00",     // 默认内容：一个 3E 00 单帧
                 Font = new Font("Consolas", 9F),     // 等宽字体，看 HEX 舒服
             };
@@ -188,7 +192,7 @@ namespace EcuTool
             bar = new ProgressBar
             {
                 Location = new Point(10, 84),
-                Size = new Size(865, 18),
+                Size = new Size(985, 18),
                 Minimum = 0,
                 Maximum = 100,
                 // Anchor：声明相对窗体哪几条边固定。Top|Left|Right = 上面和左右跟着变
@@ -216,7 +220,7 @@ namespace EcuTool
             log = new RichTextBox
             {
                 Location = new Point(10, 140),
-                Size = new Size(865, 470),
+                Size = new Size(985, 470),
                 ReadOnly = true,                    // 用户不能改，但程序 AppendText 仍能写
                 BackColor = Color.White,
                 Font = new Font("Consolas", 9F),
@@ -230,7 +234,7 @@ namespace EcuTool
             {
                 lblPort, cboPort, btnConnect, btnDisconnect, btnSerial, btnSelfTest, btnStress, btnThread, btnVin,
                 lblReq, txtReq, btnSend, btnQuick3E, btnQuick1003,
-                bar, lblStatus, lblRate, log, btnUnlock,
+                bar, lblStatus, lblRate, log, btnUnlock, btnErase,
             });
 
             // 绑定按钮点击事件：(s, e) 是 lambda，s=触发的控件，e=事件参数
@@ -241,7 +245,8 @@ namespace EcuTool
             btnStress.Click += (s, e) => Stress();                   // 压测
             btnThread.Click += (s, e) => new ThreadDemoForm().Show(this);// 线程演示
             btnVin.Click += (s, e) => ReadVin();                        //读 VIN
-            btnUnlock.Click += (s, e) => UnlockSession();               //一键解锁                     
+            btnUnlock.Click += (s, e) => UnlockSession();               //一键解锁
+            btnErase.Click += (s, e) => EraseApp();                     //擦除APP                                
             btnSend.Click += (s, e) => SendRaw();                    // 发送输入框内容
             // 快捷按钮：先改输入框文字，再发（两行写在一个 lambda 里用 ; 分隔）
             btnQuick3E.Click += (s, e) => { txtReq.Text = "02 3E 00 00 00 00 00 00"; SendRaw(); };
@@ -305,6 +310,8 @@ namespace EcuTool
             _tp = new IsoTp(can);
             // 再套一层 UDS
             _uds = new Uds(_tp);
+            // 把 Uds 的 0x78 日志接到界面日志
+            _uds.Log = (msg) => _logger.Info(msg);
             lblStatus.Text = $"已连接 {cboPort.Text} @500kbps";
             // $"" 是字符串插值：{cboPort.Text} 会被替换成实际值
             _logger.Ok($"已连接 {cboPort.Text}（2Mbps 串口 / 500kbps 总线），请求 0x7E0，响应 0x7E8");
@@ -529,6 +536,86 @@ namespace EcuTool
             catch (Exception ex) { _logger.Error("解锁失败: " + ex.Message); }
             // 无论成败，最后把按钮恢复
             finally { btnUnlock.Enabled = true; }
+        }
+
+        // ============================================================
+        //真擦除 APP（10 02 → 27 解锁 → 31 01 FF00）
+        // 三个必须同时成立：P2*=15000、78 期间只等不发、界面给明确文案
+        // ============================================================
+        // async 表示这是异步方法，内部可以使用 await 防止界面卡死
+        // async 异步函数，防止擦除和抢窗口的等待过程卡死界面
+        private async void EraseApp()
+        {
+            // 防呆：注意这里同时检查了 _uds（应用层）和 _tp（传输层）两个对象
+            // 因为抢窗口需要用到底层 _tp 发原始帧，解锁和擦除又需要 _uds，缺一不可
+            if (_uds == null || _tp == null) { _logger.Warn("先点“连接 500k”"); return; }
+
+            // 禁用相关按钮，防止手贱重复点击
+            btnErase.Enabled = false;
+            btnUnlock.Enabled = false;
+
+            // 状态栏警告：给足 30 秒，因为“复位+抢窗口+解锁+擦除”这一套连招可能很费时间
+            lblStatus.Text = "擦除中…请勿断电（最长 30 秒）";
+            // 日志提醒用户：我们要开始极限操作了
+            _logger.Warn("开始擦除：复位 → 抢 2 秒窗口进 BOOT → 解锁 → 31 01 FF 00");
+
+            try
+            {
+                // 启动高精度秒表
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+
+                // 放到后台线程执行，防止阻塞 UI
+                await Task.Run(() =>
+                {
+                    // 1) 复位：板子重启进 BOOT；复位瞬间没有响应，超时是正常的
+                    // 给板子发 11 01（硬复位）。发完它立马重启，根本没空给你回肯定响应。
+                    // 所以这里用 try-catch 把异常（超时）直接吞掉，装作无事发生。
+                    try { _tp.SendThenReceive(new byte[] { 0x11, 0x01 }, 200); } catch { }
+
+                    // 2) 抢 2 秒窗口：短超时连发 10 02，直到回 50 02
+                    // 为什么要抢？因为板子重启后，Bootloader 默认只等 2 秒，没指令就跳 APP 了。
+                    // 如果 APP 跑起来，你再发 10 02 是进不去底层擦除逻辑的。
+                    bool inBoot = false;
+
+                    // for 循环最多发 80 次。每次超时 120ms。80 * 120 = 9600ms（9.6 秒）。
+                    // 这个时间完全覆盖了板子重启 + BOOT 运行的这段时间，防止死循环一直卡着。
+                    for (int i = 0; i < 80 && !inBoot; i++)
+                    {
+                        // 发 10 02（申请进入编程会话）。超时设短一点（120ms），
+                        // 因为如果 BOOT 还没启动好，它不会回你，你不需要等 2 秒，迅速发下一次即可。
+                        var r = _tp.SendThenReceive(new byte[] { 0x10, 0x02 }, 120);
+
+                        // 判断是否抢窗口成功：
+                        // 收到了非空回复，且首字节是 0x50（正响应），且子功能是 0x02。
+                        // 如果全部满足，说明 BOOT 已经接客了。
+                        inBoot = r != null && r.Length >= 2 && r[0] == 0x50 && r[1] == 0x02;
+                    }
+
+                    // 如果发了 80 次都没进去，说明 BOOT 没写对，或者被干扰了，直接抛异常
+                    if (!inBoot) throw new Exception("没能在 2 秒窗口内进入 BOOT");
+
+                    // 3) 解锁 + 擦除（在 BOOT 里执行，安全）
+                    // 现在已经在 BOOT 环境下了，可以放心大胆地解锁和擦擦了。
+                    // 因为 BOOT 是独立的程序，擦除 APP 不会把它自己擦死机。
+                    _uds!.Unlock();
+                    _uds.Routine(0xFF00);
+                });
+
+                // 停表，打印成功日志，附上实际耗时
+                sw.Stop();
+                _logger.Ok($"擦除完成，用时 {sw.ElapsedMilliseconds} ms（APP 区已清空，请重烧 APP）");
+            }
+            // 捕获 UDS 业务异常
+            catch (UdsException uex) { _logger.Error(uex.Message); }
+            // 捕获系统异常（比如没抢进 BOOT）
+            catch (Exception ex) { _logger.Error("擦除失败: " + ex.Message); }
+            finally
+            {
+                // 善后工作：恢复按钮，恢复状态栏文字
+                btnErase.Enabled = true;
+                btnUnlock.Enabled = true;
+                lblStatus.Text = _can != null ? $"已连接 {cboPort.Text} @500kbps" : "未连接";
+            }
         }
 
         // 九、工具：把 "02 3E 00" / "02,3E,00" / "02-3E-00" 解析成 byte[]

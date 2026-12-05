@@ -14,6 +14,7 @@
  ******************************************************************
  */
 
+#include <stdio.h>                                  /* D17: printf 需要原型，避免隐式声明（变参函数隐式声明是未定义行为） */
 #include "./BSP/CAN/flash.h"
 #include "./BSP/CAN/diag_cfg.h"
 
@@ -173,11 +174,15 @@ uint8_t flash_erase_app(void)
     /* 逐个扇区擦：不能假设扇区等大（4 号 64KB，5~11 号 128KB），
        所以必须一个一个调，"按长度算"那种写法在这里是错的 */
     for (s = APP_SECTOR_FIRST; s <= APP_SECTOR_LAST; s++) {
+        printf("[erase] sector %u ...", (unsigned)s);
         if (flash_erase_sector(s) != FLASH_OK) {
+            printf("FAIL\r\n");
             ret = FLASH_ERR;                        /* 记住失败，但后面还得上锁 */
             break;                                  /* 已擦掉的扇区回不去，只能重刷 */
         }
+        printf("OK\r\n");
     }
+    printf("[erase] loop end, ret=%u\r\n", (unsigned)ret);
 
     flash_lock();                                   /* 无论成败都上锁 */
     g_fw_len = 0;                                   /* 此时 Flash 里已没有有效固件 */

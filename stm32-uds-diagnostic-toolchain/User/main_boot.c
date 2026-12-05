@@ -76,6 +76,8 @@ int main(void)
     can_usartx_init(115200);
 
     printf("\r\n=== BOOT v1.0 ===\r\n");
+    /* D17 诊断：芯片 Flash 容量（KB）。512 = F407VE(512KB)，1024 = F407VG(1MB) */
+    printf("FLASH size = %u KB\r\n", (unsigned) (* (volatile uint16_t *)0x1FFF7A22));
     //1 = APP 头合法
     printf("APP valid = %d\r\n", boot_app_valid());
     //正常模式

@@ -23,13 +23,16 @@ namespace EcuTool
         public int P2Ms { get; set; } = 2000;
 
         // P2*：收到 0x78 之后的等待时间（擦除 Flash 要 8~15 秒，所以给 15 秒）
-        public int P2StarMs { get; set; } = 15000;
+        public int P2StarMs { get; set; } = 30000;
 
         // 0x34 应答里的 maxNumberOfBlockLength - 2（表示每次传输的最大数据量）
         // { get; private set; } 表示外部只能读，不能改（由程序内部根据 ECU 的回复自动计算）
         public int MaxBlockData { get; private set; } = 512;
 
         // 构造函数：创建 UDS 对象时，传入底层的 ISO-TP 对象
+        // 可选日志回调：收到 0x78 时通知界面（D17 用来看"挂起"过程）
+        public Action<string>? Log { get; set; }
+
         public Uds(IsoTp tp) { _tp = tp; }
 
         // ============================================================
@@ -55,6 +58,9 @@ namespace EcuTool
                 // 如果 ECU 挂了 10 次 0x78 还没干完，说明它卡死了，直接超时
                 if (++guard > 10)
                     throw new TimeoutException("0x78 挂起次数过多");
+
+                // 通知界面“正在挂起等待”（是等待，不是失败）
+                Log?.Invoke($"收到 0x78（服务 0x{resp[1]:X2} 挂起），继续等终响应，最长 {P2StarMs} ms…");
 
                 // 继续等，这次给的时间是 P2*（15秒），因为擦 Flash 确实很慢
                 resp = _tp.WaitResponse(P2StarMs);

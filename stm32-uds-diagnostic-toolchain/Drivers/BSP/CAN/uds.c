@@ -579,6 +579,11 @@ static void svc_routine(uint8_t *req, uint16_t len)
     switch (rid)
     {
         case ROUTINE_ERASE_APP:                     /* 擦除 APP 区 */
+        /* 安全护栏（D17 实测踩坑）：擦除只能在 BOOT 里做。
+           APP 里执行会擦掉正在运行的自己（sector 4 = 0x08010000 = APP 起点），
+           擦到一半就跑飞，永远等不到 71。
+           判断：APP 启动时设了 SCB->VTOR = APP_ADDR，BOOT 里 VTOR 为 0。 */
+        if (SCB->VTOR != 0u) {uds_nrc(SID_ROUTINE, NRC_COND); return; }
         /* 关键顺序：先回 0x78 再擦。擦除阻塞 8~15 秒，远超 5 秒的 P2，
            不先"预约"，诊断仪 50ms 就判超时 —— 0x78 是"还在干、别急" */
         uds_pending(SID_ROUTINE);                   /* ← 必须在擦除之前 */
