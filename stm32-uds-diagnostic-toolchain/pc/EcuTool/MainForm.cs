@@ -51,6 +51,8 @@ namespace EcuTool
         private Button btnThread = null!;
         // 读 VIN 按钮
         private Button btnVin = null!;
+        // 解锁按钮
+        private Button btnUnlock = null!;
         // 请求输入框（HEX 文本，例如 "02 3E 00 00 00 00 00 00"）
         private TextBox txtReq = null!;
         // “发送”按钮
@@ -78,6 +80,8 @@ namespace EcuTool
         private ICanChannel? _can;
         // ISO-TP 传输层（D15）：负责分包/拼包
         private IsoTp? _tp;
+        // UDS 客户端（会话/解锁/读 DID/例程）
+        private Uds? _uds;
         // 收线程 → 队列；UI 每 50ms 从这里批量取
         // (int id, byte[] data) 是“值元组”：临时造一个只有两个字段的小结构
         private readonly ConcurrentQueue<(int id, byte[] data)> _q = new();
@@ -155,11 +159,13 @@ namespace EcuTool
             btnConnect = new Button { Text = "连接 500k", Location = new Point(165, 10), Size = new Size(100, 30) };
             btnDisconnect = new Button { Text = "断开", Location = new Point(275, 10), Size = new Size(80, 30) };
             btnSerial = new Button { Text = "串口助手", Location = new Point(365, 10), Size = new Size(90, 30) };
-            btnSelfTest = new Button { Text = "CAN 自检", Location = new Point(465, 10), Size = new Size(90, 30) };
-            btnStress = new Button { Text = "压测5000", Location = new Point(565, 10), Size = new Size(90, 30) };
-            btnThread = new Button { Text = "线程演示", Location = new Point(665, 10), Size = new Size(90, 30) };
+            btnSelfTest = new Button { Text = "CAN 自检", Location = new Point(465, 10), Size = new Size(100, 30) };
+            btnStress = new Button { Text = "压测5000", Location = new Point(570, 10), Size = new Size(100, 30) };
+            btnThread = new Button { Text = "线程演示", Location = new Point(675, 10), Size = new Size(90, 30) };
             // 读 VIN（走 ISO-TP 多帧）
-            btnVin = new Button { Text = "读 VIN", Location = new Point(760, 10), Size = new Size(90, 30) };
+            btnVin = new Button { Text = "读 VIN", Location = new Point(775, 10), Size = new Size(90, 30) };
+            // 一键解锁（27 01 + 27 02）
+            btnUnlock = new Button { Text = "解锁 27", Location = new Point(850, 46), Size = new Size(85, 36) };
 
             // 标签“请求 HEX”
             var lblReq = new Label { Text = "请求 HEX", Location = new Point(10, 52), AutoSize = true };
@@ -167,16 +173,16 @@ namespace EcuTool
             // 请求输入框
             txtReq = new TextBox
             {
-                Location = new Point(75, 48),
+                Location = new Point(105, 48),
                 Size = new Size(500, 25),
                 Text = "02 3E 00 00 00 00 00 00",     // 默认内容：一个 3E 00 单帧
                 Font = new Font("Consolas", 9F),     // 等宽字体，看 HEX 舒服
             };
 
             // 发送 + 两个快捷按钮
-            btnSend = new Button { Text = "发送", Location = new Point(585, 46), Size = new Size(70, 28) };
-            btnQuick3E = new Button { Text = "3E 00", Location = new Point(660, 46), Size = new Size(75, 28) };
-            btnQuick1003 = new Button { Text = "10 03", Location = new Point(740, 46), Size = new Size(75, 28) };
+            btnSend = new Button { Text = "发送", Location = new Point(610, 46), Size = new Size(70, 36) };
+            btnQuick3E = new Button { Text = "3E 00", Location = new Point(685, 46), Size = new Size(75, 36) };
+            btnQuick1003 = new Button { Text = "10 03", Location = new Point(770, 46), Size = new Size(75, 36) };
 
             // 进度条：0~100，左右锚定（窗口拉宽时跟着变宽）
             bar = new ProgressBar
@@ -224,7 +230,7 @@ namespace EcuTool
             {
                 lblPort, cboPort, btnConnect, btnDisconnect, btnSerial, btnSelfTest, btnStress, btnThread, btnVin,
                 lblReq, txtReq, btnSend, btnQuick3E, btnQuick1003,
-                bar, lblStatus, lblRate, log,
+                bar, lblStatus, lblRate, log, btnUnlock,
             });
 
             // 绑定按钮点击事件：(s, e) 是 lambda，s=触发的控件，e=事件参数
@@ -235,6 +241,7 @@ namespace EcuTool
             btnStress.Click += (s, e) => Stress();                   // 压测
             btnThread.Click += (s, e) => new ThreadDemoForm().Show(this);// 线程演示
             btnVin.Click += (s, e) => ReadVin();                        //读 VIN
+            btnUnlock.Click += (s, e) => UnlockSession();               //一键解锁                     
             btnSend.Click += (s, e) => SendRaw();                    // 发送输入框内容
             // 快捷按钮：先改输入框文字，再发（两行写在一个 lambda 里用 ; 分隔）
             btnQuick3E.Click += (s, e) => { txtReq.Text = "02 3E 00 00 00 00 00 00"; SendRaw(); };
@@ -296,6 +303,8 @@ namespace EcuTool
             _can = can;
             // 给通道套一层 ISO-TP
             _tp = new IsoTp(can);
+            // 再套一层 UDS
+            _uds = new Uds(_tp);
             lblStatus.Text = $"已连接 {cboPort.Text} @500kbps";
             // $"" 是字符串插值：{cboPort.Text} 会被替换成实际值
             _logger.Ok($"已连接 {cboPort.Text}（2Mbps 串口 / 500kbps 总线），请求 0x7E0，响应 0x7E8");
@@ -317,6 +326,7 @@ namespace EcuTool
 
             _can = null;
             _tp = null;
+            _uds = null;
             lblStatus.Text = "未连接";
             if (!quiet) _logger.Info("已断开");
             UpdateButtons();
@@ -455,58 +465,72 @@ namespace EcuTool
         }
 
         // ============================================================
-        // 八点五、D15：读 VIN（第一次走 ISO-TP 多帧）
+        // 读 VIN（走 Uds.ReadDid，多帧由 IsoTp 处理）
         // ============================================================
-        // async 关键字表示这个函数是“异步”的，里面可以用 await 来“暂停”而不阻塞界面
+        // async 表示这是一个“异步”函数，内部可以使用 await 关键字
+        // void 表示它不返回任何值（事件处理函数通常都是 void）
         private async void ReadVin()
         {
-            // 防呆：如果 ISO-TP 对象为空（没连上 CAN），提示并退出
-            if (_tp == null) { _logger.Warn("先点“连接 500k”"); return; }
+            // 防呆：如果 UDS 对象为空，说明没连接，提示并退出
+            if (_uds == null) { _logger.Warn("先点“连接 500k”"); return; }
 
-            // 禁用按钮，防止用户狂点导致重复发送
+            // 禁用按钮，防止用户狂点，导致重复发送请求搞崩 ECU
             btnVin.Enabled = false;
-            // 在日志里打印一条提示：我要发读 VIN 的请求了
-            _logger.Info("TX 22 F1 90（读 VIN，响应会是多帧）");
+            // 在日志框打印提示
+            _logger.Info("TX 22 F1 90（读 VIN，响应是多帧）");
 
-            // 准备一个字节数组来装响应，默认是 null
-            byte[]? resp = null;
+            // 准备一个字符串来装 VIN 码，初始为 null
+            string? vin = null;
             try
             {
-                // SendThenReceive 是阻塞的，不能放 UI 线程
-                // 【核心难点】因为发送后要等 2000ms 才能拿到响应。如果直接在界面线程里等，窗口就卡死了。
-                // Task.Run 的作用是：把这段活儿丢给后台线程池去做，后台慢慢等，UI 该干嘛干嘛。
-                // await 的作用是：主线程在这里“挂起”，把控制权交还给 Windows（界面不卡），等后台干完活了，自动回来继续执行下一行。
-                resp = await Task.Run(() => _tp!.SendThenReceive(
-                    new byte[] { 0x22, 0xF1, 0x90 }, 2000));
+                // 【核心】_uds.ReadDid 底层要等 ECU 回传多帧数据，耗时可能达好几百毫秒。
+                // 如果用普通写法，界面会卡死。Task.Run 把它扔到后台线程去执行。
+                // await 表示当前主线程在这里“暂停等待”，把控制权还给 Windows，界面依然可以拖动。
+                byte[] data = await Task.Run(() => _uds!.ReadDid(0xF190));
+
+                // 等数据回来后（此时已经回到主线程），把字节数组转成 ASCII 字符串。
+                // 因为 ECU 存的 VIN 后面可能带了一堆 0x00 或空格补位，所以用 Trim('\0', ' ') 清理掉首尾废字符。
+                vin = Encoding.ASCII.GetString(data).Trim('\0', ' ');
             }
-            // 如果超时或底层报错，打印错误信息
+            // 专门捕获自定义的 UdsException（业务异常，比如 ECU 拒绝了读请求，回了个 7F 22 31）
+            catch (UdsException uex) { _logger.Error(uex.Message); }
+            // 捕获其他系统异常（比如超时、串口被拔掉了等）
             catch (Exception ex) { _logger.Error("读 VIN 失败: " + ex.Message); }
-            // finally 块里的代码，无论上面成功还是失败，都绝对会执行
-            finally { btnVin.Enabled = true; } // 恢复按钮可用状态
+            // finally 里的代码无论成功失败都绝对会执行。这里用来把按钮恢复成可点击状态。
+            finally { btnVin.Enabled = true; }
 
-            // 如果超时了，没拿到任何数据
-            if (resp == null || resp.Length == 0)
-            {
-                _logger.Error("读 VIN 超时（检查板子是否在 BOOT/APP、CAN 线是否接好）");
-                return;
-            }
-
-            // 把收到的原始十六进制数据打印到日志里
-            _logger.Info($"RX({resp.Length}): {BitConverter.ToString(resp)}");
-
-            // 开始解析响应：
-            // 条件1：长度至少 20 字节（头3字节 + VIN 17字节）
-            // 条件2：首字节必须是 0x62（0x22 服务肯定响应的 SID 是 0x22+0x40 = 0x62）
-            // 条件3：后两字节是 F1 90（DID 原样返回）
-            if (resp.Length >= 20 && resp[0] == 0x62 && resp[1] == 0xF1 && resp[2] == 0x90)
-                // 如果校验通过，把第 4 个字节（索引 3）开始的 17 个字节转成 ASCII 字符串，就是 VIN 码
-                _logger.Ok("VIN = " + Encoding.ASCII.GetString(resp, 3, 17));
-            else
-                // 如果格式不对，说明可能收到了错误响应（比如 ECU 回了 7F 22 xx 否定响应）
-                _logger.Warn("响应格式不对（期望 62 F1 90 + 17 字节 VIN）");
+            // 如果成功拿到了 VIN 码，用绿色打印出来
+            if (vin != null) _logger.Ok("VIN = " + vin);
         }
 
         // ============================================================
+        //一键解锁（27 01 取种子 → CalcKey → 27 02）
+        // ============================================================
+        // async 异步函数
+        private async void UnlockSession()
+        {
+            // 防呆：没连接直接退出
+            if (_uds == null) { _logger.Warn("先点“连接 500k”"); return; }
+
+            // 禁用按钮，防止重复点击
+            btnUnlock.Enabled = false;
+            try
+            {
+                // 【核心】解锁流程要发两次请求（要种子、发密钥），中间还要等 ECU 回信，耗时较长。
+                // 必须用 Task.Run 放到后台线程去跑，不然界面直接未响应。
+                await Task.Run(() => _uds!.Unlock(0x01));
+
+                // 如果没报错走到这里，说明解锁成功（27 01 -> 67 01 -> 27 02 -> 67 02）
+                _logger.Ok("解锁成功（27 02 → 67 02）");
+            }
+            // 捕获业务异常（比如密码算错回 7F 27 35，或者超限回 7F 27 36）
+            catch (UdsException uex) { _logger.Error(uex.Message); }
+            // 捕获系统异常（比如超时）
+            catch (Exception ex) { _logger.Error("解锁失败: " + ex.Message); }
+            // 无论成败，最后把按钮恢复
+            finally { btnUnlock.Enabled = true; }
+        }
+
         // 九、工具：把 "02 3E 00" / "02,3E,00" / "02-3E-00" 解析成 byte[]
         // ============================================================
         private static bool TryParseHex(string input, out byte[] data)
