@@ -19,6 +19,8 @@ using System.IO.Ports;
 using System.Linq;
 // 引入文本库：Encoding（这里备用，D15 之后会用到）
 using System.Text;
+// 引入 Task：ReadVin 里用 Task.Run 把阻塞的收发丢到线程池
+using System.Threading.Tasks;
 
 // 命名空间：相当于 Java 的 package，全项目统一叫 EcuTool
 namespace EcuTool
@@ -47,6 +49,8 @@ namespace EcuTool
         private Button btnStress = null!;
         // “线程演示”按钮：打开 D10 的 Invoke/BeginInvoke 对比窗口
         private Button btnThread = null!;
+        // 读 VIN 按钮
+        private Button btnVin = null!;
         // 请求输入框（HEX 文本，例如 "02 3E 00 00 00 00 00 00"）
         private TextBox txtReq = null!;
         // “发送”按钮
@@ -72,6 +76,8 @@ namespace EcuTool
         private Logger _logger = null!;
         // 当前使用的 CAN 通道；null 表示“没连接”
         private ICanChannel? _can;
+        // ISO-TP 传输层（D15）：负责分包/拼包
+        private IsoTp? _tp;
         // 收线程 → 队列；UI 每 50ms 从这里批量取
         // (int id, byte[] data) 是“值元组”：临时造一个只有两个字段的小结构
         private readonly ConcurrentQueue<(int id, byte[] data)> _q = new();
@@ -131,7 +137,7 @@ namespace EcuTool
         {
             // 客户区尺寸（不含标题栏）：宽 800、高 640
             // 比 Designer 默认的 450 高，因为要多放一行“请求 HEX”
-            ClientSize = new Size(800, 640);
+            ClientSize = new Size(880, 640);
 
             // 标签“端口”：AutoSize=true 表示宽度随文字自动撑开
             var lblPort = new Label { Text = "端口", Location = new Point(10, 14), AutoSize = true };
@@ -152,6 +158,8 @@ namespace EcuTool
             btnSelfTest = new Button { Text = "CAN 自检", Location = new Point(465, 10), Size = new Size(90, 30) };
             btnStress = new Button { Text = "压测5000", Location = new Point(565, 10), Size = new Size(90, 30) };
             btnThread = new Button { Text = "线程演示", Location = new Point(665, 10), Size = new Size(90, 30) };
+            // 读 VIN（走 ISO-TP 多帧）
+            btnVin = new Button { Text = "读 VIN", Location = new Point(760, 10), Size = new Size(90, 30) };
 
             // 标签“请求 HEX”
             var lblReq = new Label { Text = "请求 HEX", Location = new Point(10, 52), AutoSize = true };
@@ -174,7 +182,7 @@ namespace EcuTool
             bar = new ProgressBar
             {
                 Location = new Point(10, 84),
-                Size = new Size(785, 18),
+                Size = new Size(865, 18),
                 Minimum = 0,
                 Maximum = 100,
                 // Anchor：声明相对窗体哪几条边固定。Top|Left|Right = 上面和左右跟着变
@@ -202,7 +210,7 @@ namespace EcuTool
             log = new RichTextBox
             {
                 Location = new Point(10, 140),
-                Size = new Size(785, 470),
+                Size = new Size(865, 470),
                 ReadOnly = true,                    // 用户不能改，但程序 AppendText 仍能写
                 BackColor = Color.White,
                 Font = new Font("Consolas", 9F),
@@ -214,7 +222,7 @@ namespace EcuTool
             // Controls.AddRange：一次加一批，比逐个 Controls.Add 少写几行
             Controls.AddRange(new Control[]
             {
-                lblPort, cboPort, btnConnect, btnDisconnect, btnSerial, btnSelfTest, btnStress, btnThread,
+                lblPort, cboPort, btnConnect, btnDisconnect, btnSerial, btnSelfTest, btnStress, btnThread, btnVin,
                 lblReq, txtReq, btnSend, btnQuick3E, btnQuick1003,
                 bar, lblStatus, lblRate, log,
             });
@@ -225,7 +233,8 @@ namespace EcuTool
             btnSerial.Click += (s, e) => new SerialForm().Show(this); // 打开串口助手（非模态）
             btnSelfTest.Click += (s, e) => SelfTest();               // 自检
             btnStress.Click += (s, e) => Stress();                   // 压测
-            btnThread.Click += (s, e) => new ThreadDemoForm().Show(this); // 线程演示
+            btnThread.Click += (s, e) => new ThreadDemoForm().Show(this);// 线程演示
+            btnVin.Click += (s, e) => ReadVin();                        //读 VIN
             btnSend.Click += (s, e) => SendRaw();                    // 发送输入框内容
             // 快捷按钮：先改输入框文字，再发（两行写在一个 lambda 里用 ; 分隔）
             btnQuick3E.Click += (s, e) => { txtReq.Text = "02 3E 00 00 00 00 00 00"; SendRaw(); };
@@ -285,6 +294,8 @@ namespace EcuTool
 
             // 保存通道，后续发送都用它
             _can = can;
+            // 给通道套一层 ISO-TP
+            _tp = new IsoTp(can);
             lblStatus.Text = $"已连接 {cboPort.Text} @500kbps";
             // $"" 是字符串插值：{cboPort.Text} 会被替换成实际值
             _logger.Ok($"已连接 {cboPort.Text}（2Mbps 串口 / 500kbps 总线），请求 0x7E0，响应 0x7E8");
@@ -305,6 +316,7 @@ namespace EcuTool
             try { _can.Close(); } catch (Exception ex) { _logger.Error("关闭失败: " + ex.Message); }
 
             _can = null;
+            _tp = null;
             lblStatus.Text = "未连接";
             if (!quiet) _logger.Info("已断开");
             UpdateButtons();
@@ -440,6 +452,58 @@ namespace EcuTool
                 _q.Enqueue((0x7E8, new byte[] { 0x02, 0x7E, 0x00, 0, 0, 0, 0, 0 }));
 
             _logger.Info("已注入 5000 帧到队列（模拟高帧率）");
+        }
+
+        // ============================================================
+        // 八点五、D15：读 VIN（第一次走 ISO-TP 多帧）
+        // ============================================================
+        // async 关键字表示这个函数是“异步”的，里面可以用 await 来“暂停”而不阻塞界面
+        private async void ReadVin()
+        {
+            // 防呆：如果 ISO-TP 对象为空（没连上 CAN），提示并退出
+            if (_tp == null) { _logger.Warn("先点“连接 500k”"); return; }
+
+            // 禁用按钮，防止用户狂点导致重复发送
+            btnVin.Enabled = false;
+            // 在日志里打印一条提示：我要发读 VIN 的请求了
+            _logger.Info("TX 22 F1 90（读 VIN，响应会是多帧）");
+
+            // 准备一个字节数组来装响应，默认是 null
+            byte[]? resp = null;
+            try
+            {
+                // SendThenReceive 是阻塞的，不能放 UI 线程
+                // 【核心难点】因为发送后要等 2000ms 才能拿到响应。如果直接在界面线程里等，窗口就卡死了。
+                // Task.Run 的作用是：把这段活儿丢给后台线程池去做，后台慢慢等，UI 该干嘛干嘛。
+                // await 的作用是：主线程在这里“挂起”，把控制权交还给 Windows（界面不卡），等后台干完活了，自动回来继续执行下一行。
+                resp = await Task.Run(() => _tp!.SendThenReceive(
+                    new byte[] { 0x22, 0xF1, 0x90 }, 2000));
+            }
+            // 如果超时或底层报错，打印错误信息
+            catch (Exception ex) { _logger.Error("读 VIN 失败: " + ex.Message); }
+            // finally 块里的代码，无论上面成功还是失败，都绝对会执行
+            finally { btnVin.Enabled = true; } // 恢复按钮可用状态
+
+            // 如果超时了，没拿到任何数据
+            if (resp == null || resp.Length == 0)
+            {
+                _logger.Error("读 VIN 超时（检查板子是否在 BOOT/APP、CAN 线是否接好）");
+                return;
+            }
+
+            // 把收到的原始十六进制数据打印到日志里
+            _logger.Info($"RX({resp.Length}): {BitConverter.ToString(resp)}");
+
+            // 开始解析响应：
+            // 条件1：长度至少 20 字节（头3字节 + VIN 17字节）
+            // 条件2：首字节必须是 0x62（0x22 服务肯定响应的 SID 是 0x22+0x40 = 0x62）
+            // 条件3：后两字节是 F1 90（DID 原样返回）
+            if (resp.Length >= 20 && resp[0] == 0x62 && resp[1] == 0xF1 && resp[2] == 0x90)
+                // 如果校验通过，把第 4 个字节（索引 3）开始的 17 个字节转成 ASCII 字符串，就是 VIN 码
+                _logger.Ok("VIN = " + Encoding.ASCII.GetString(resp, 3, 17));
+            else
+                // 如果格式不对，说明可能收到了错误响应（比如 ECU 回了 7F 22 xx 否定响应）
+                _logger.Warn("响应格式不对（期望 62 F1 90 + 17 字节 VIN）");
         }
 
         // ============================================================
