@@ -19,6 +19,8 @@ using System.IO.Ports;
 using System.Linq;
 // 引入文本库：Encoding（这里备用，D15 之后会用到）
 using System.Text;
+// 读写固件文件用
+using System.IO;
 // 引入 Task：ReadVin 里用 Task.Run 把阻塞的收发丢到线程池
 using System.Threading.Tasks;
 
@@ -55,6 +57,9 @@ namespace EcuTool
         private Button btnUnlock = null!;
         // 擦除 APP 按钮
         private Button btnErase = null!;
+        // 选固件 + 当前镜像
+        private Button btnPick = null!;
+        private FirmwareImage? _fw;
         // 请求输入框（HEX 文本，例如 "02 3E 00 00 00 00 00 00"）
         private TextBox txtReq = null!;
         // “发送”按钮
@@ -115,7 +120,8 @@ namespace EcuTool
             //   所以 Logger 必须等 BuildUi() 执行完才能挂上去
             _logger = new Logger(log);
             // 打第一条日志（INFO 级，蓝色）
-            _logger.Info("主窗口就绪（D13）");
+            _logger.Info("主窗口就绪");
+            CrcSelfTest();   // CRC 算法自检
 
             // 创建 UI 定时器：每 50ms 触发一次
             _uiTimer = new System.Windows.Forms.Timer { Interval = 50 };
@@ -169,7 +175,9 @@ namespace EcuTool
             // 一键解锁（27 01 + 27 02）
             btnUnlock = new Button { Text = "解锁 27", Location = new Point(850, 46), Size = new Size(85, 36) };
             // D17：擦除 APP（放第一行末尾，避免第二行挤）
-            btnErase = new Button { Text = "擦除 APP", Location = new Point(875, 10), Size = new Size(95, 30) };
+            btnErase = new Button { Text = "擦除 APP", Location = new Point(890, 10), Size = new Size(95, 30) };
+            // 选固件（.bin / .hex）
+            btnPick = new Button { Text = "选固件", Location = new Point(940, 46), Size = new Size(85, 36) };
 
             // 标签“请求 HEX”
             var lblReq = new Label { Text = "请求 HEX", Location = new Point(10, 52), AutoSize = true };
@@ -184,7 +192,7 @@ namespace EcuTool
             };
 
             // 发送 + 两个快捷按钮
-            btnSend = new Button { Text = "发送", Location = new Point(610, 46), Size = new Size(70, 36) };
+            btnSend = new Button { Text = "发送", Location = new Point(600, 46), Size = new Size(70, 36) };
             btnQuick3E = new Button { Text = "3E 00", Location = new Point(685, 46), Size = new Size(75, 36) };
             btnQuick1003 = new Button { Text = "10 03", Location = new Point(770, 46), Size = new Size(75, 36) };
 
@@ -234,7 +242,7 @@ namespace EcuTool
             {
                 lblPort, cboPort, btnConnect, btnDisconnect, btnSerial, btnSelfTest, btnStress, btnThread, btnVin,
                 lblReq, txtReq, btnSend, btnQuick3E, btnQuick1003,
-                bar, lblStatus, lblRate, log, btnUnlock, btnErase,
+                bar, lblStatus, lblRate, log, btnUnlock, btnErase, btnPick,
             });
 
             // 绑定按钮点击事件：(s, e) 是 lambda，s=触发的控件，e=事件参数
@@ -246,7 +254,8 @@ namespace EcuTool
             btnThread.Click += (s, e) => new ThreadDemoForm().Show(this);// 线程演示
             btnVin.Click += (s, e) => ReadVin();                        //读 VIN
             btnUnlock.Click += (s, e) => UnlockSession();               //一键解锁
-            btnErase.Click += (s, e) => EraseApp();                     //擦除APP                                
+            btnErase.Click += (s, e) => EraseApp();                     //擦除APP 
+            btnPick.Click += (s, e) => PickFirmware();                  //选固件                                                  
             btnSend.Click += (s, e) => SendRaw();                    // 发送输入框内容
             // 快捷按钮：先改输入框文字，再发（两行写在一个 lambda 里用 ; 分隔）
             btnQuick3E.Click += (s, e) => { txtReq.Text = "02 3E 00 00 00 00 00 00"; SendRaw(); };
@@ -616,6 +625,96 @@ namespace EcuTool
                 btnUnlock.Enabled = true;
                 lblStatus.Text = _can != null ? $"已连接 {cboPort.Text} @500kbps" : "未连接";
             }
+        }
+
+        // ============================================================
+        // 选固件 + CRC 自检
+        // ============================================================
+        // 选择固件文件的函数
+        private void PickFirmware()
+        {
+            // using var 是 C# 的自动释放语法。打开文件对话框（相当于 C 语言里调用系统 API 弹出窗口）
+            // OpenFileDialog 是系统自带的“打开文件”对话框
+            using var dlg = new OpenFileDialog
+            {
+                // 过滤器：只允许选择 .bin 或 .hex 文件，默认选项是“固件”
+                Filter = "固件|*.bin;*.hex|所有文件|*.*",
+                // 弹窗的标题
+                Title = "选择要刷写的固件",
+            };
+
+            // 显示弹窗，并等待用户操作。如果用户点了“取消”或者直接关掉，直接 return 退出函数。
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                // 【核心】调用之前写好的 FirmwareImage 类，把用户选的文件读进来。
+                // 底层会自动判断是 .bin 还是 .hex，并自动补齐 4 字节、算 CRC、追加到末尾。
+                _fw = FirmwareImage.Load(dlg.FileName);
+
+                // 获取文件信息（比如文件名、大小、创建时间等）
+                var fi = new FileInfo(dlg.FileName);
+
+                // 定义每次刷写的数据块大小（512 字节）。这个数字必须和 ECU 那边 0x34 服务允许的最大值一致。
+                int blockSize = 512;
+
+                // 计算这个固件总共要分成几块发。
+                // Math.Ceiling 表示向上取整。比如 1000 字节 / 512 = 1.95，向上取整变成 2 块。
+                int chunks = (int)Math.Ceiling(_fw.Data.Length / (double)blockSize);
+
+                // 打印绿色日志：文件名、原始大小（不含补位和 CRC）、最终大小（补齐+CRC）
+                _logger.Ok($"固件: {fi.Name}   原始 {_fw.PureLength} B   补齐+CRC {_fw.Data.Length} B");
+
+                // 打印普通日志：CRC32 值、要烧录的起始地址、分块大小、总块数
+                _logger.Info($"CRC32 = 0x{_fw.Crc32:X8}   基址 = 0x{_fw.BaseAddress:X8}   {blockSize} B/块 → {chunks} 块");
+
+                // 取前 16 字节（或不足 16 字节就全取），转换成十六进制字符串打印出来。
+                // 为什么要打印前 16 字节？因为程序员可以用肉眼快速确认一下，头部的机器码是不是合理的（防止选错文件）。
+                int n = Math.Min(16, _fw.Data.Length);
+                _logger.Info("前 16 字节: " + BitConverter.ToString(_fw.Data, 0, n));
+            }
+            catch (Exception ex)
+            {
+                // 如果读取失败（比如文件被占用、格式不对、损坏了），把固件对象清空。
+                _fw = null;
+                // 打印红色错误日志
+                _logger.Error("读取固件失败: " + ex.Message);
+            }
+        }
+
+        // 用三个已知向量自检 CRC（必须和 ECU 侧 crc_calc 完全一致）
+        // 自测函数：用来验证手写的 STM32 硬件 CRC32 算法到底对不对
+        private void CrcSelfTest()
+        {
+            // 测试数据 A：16 个字节，内容是从 0 到 15（0x00, 0x01 ... 0x0F）
+            var a = new byte[16];
+            for (int i = 0; i < 16; i++) a[i] = (byte)i;
+
+            // 测试数据 B：4 个字节，刚好 1 个字（4字节对齐的情况）
+            byte[] b = { 0x01, 0x02, 0x03, 0x04 };
+
+            // 测试数据 C：8 个字节，包含 AA 55 这样的典型帧头，测试复杂情况
+            byte[] c = { 0xAA, 0x55, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
+
+            // 调用我们刚才写的 CRC32Hw 函数，分别算出这三组数据的 CRC 校验值
+            uint ra = FirmwareImage.Crc32Hw(a, a.Length);
+            uint rb = FirmwareImage.Crc32Hw(b, b.Length);
+            uint rc = FirmwareImage.Crc32Hw(c, c.Length);
+
+            // 把算出来的结果，和“标准答案”进行对比。
+            // 0x081B46CAu 这些标准答案是怎么来的？
+            // 通常是在 STM32 真实的单片机硬件上跑一遍，或者用权威的 CRC 计算工具算出来的。
+            // 如果三个都对上了，说明我们的 C# 算法完美模拟了 STM32 的硬件行为。
+            bool ok = ra == 0x081B46CAu && rb == 0x1DABE74Fu && rc == 0xD36C39F9u;
+
+            // 如果三个全对（ok 为 true）
+            if (ok)
+                // 打印绿色日志。{ra:X8} 表示转成十六进制，不足 8 位前面补 0（对齐好看）。
+                _logger.Info($"CRC 自检通过: {ra:X8} / {rb:X8} / {rc:X8}");
+            // 如果有一个不对（ok 为 false）
+            else
+                // 打印红色错误日志，把实际算出来的值和期望的“标准答案”都打印出来，方便排查哪里写错了。
+                _logger.Error($"CRC 自检失败: {ra:X8} / {rb:X8} / {rc:X8}（期望 081B46CA / 1DABE74F / D36C39F9）");
         }
 
         // 九、工具：把 "02 3E 00" / "02,3E,00" / "02-3E-00" 解析成 byte[]
